@@ -6,6 +6,7 @@ from launch import LaunchContext
 from launch.actions import IncludeLaunchDescription
 from launch.utilities import perform_substitutions, normalize_to_list_of_substitutions
 from launch_ros.actions import Node
+from launch_ros.utilities import evaluate_parameters
 from ament_index_python.packages import get_package_share_directory
 
 spec = importlib.util.spec_from_file_location('hardware_launch', Path(__file__).resolve().parents[1] / 'launch/nuc_hardware.launch.py')
@@ -39,6 +40,16 @@ class HardwareLaunchTest(unittest.TestCase):
             executables = [perform_substitutions(context, normalize_to_list_of_substitutions(node.node_executable)) for node in actions if isinstance(node, Node)]
             self.assertEqual(executables.count('spawn_initial_pose.py'), int(mode == 'localization'))
             self.assertEqual(executables.count('robot_self_filter.py'), 1)
+            for node in actions:
+                if not isinstance(node, Node):
+                    continue
+                executable = perform_substitutions(context, normalize_to_list_of_substitutions(node.node_executable))
+                if executable in ('robot_self_filter.py', 'pointcloud_to_laserscan_node'):
+                    params = evaluate_parameters(context, node._Node__parameters)[0]
+                    if executable == 'robot_self_filter.py':
+                        self.assertEqual(params['footprint'], context.launch_configurations['footprint'])
+                    else:
+                        self.assertEqual(params['range_min'], 0.0)
             for action in actions:
                 if isinstance(action, IncludeLaunchDescription):
                     args = dict(action.launch_arguments)
@@ -54,7 +65,7 @@ class HardwareLaunchTest(unittest.TestCase):
                                 self.assertAlmostEqual(p['robot_radius'], .5)
                                 self.assertEqual(p['stvl_voxel_layer']['observation_sources'], 'livox_source')
                                 self.assertEqual(p['stvl_voxel_layer']['livox_source']['topic'], '/livox/lidar_filtered')
-                            self.assertEqual(params['velocity_smoother']['ros__parameters']['max_velocity'], [.35, .35, .5])
+                            self.assertEqual(params['velocity_smoother']['ros__parameters']['max_velocity'], [.07, .07, .15])
                             self.assertAlmostEqual(params['behavior_server']['ros__parameters']['robot_radius'], .5)
                         finally:
                             Path(filename).unlink()

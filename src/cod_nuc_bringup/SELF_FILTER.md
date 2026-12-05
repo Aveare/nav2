@@ -1,43 +1,46 @@
 # Robot self-return exclusion
 
-`nuc_hardware.launch.py` starts `robot_self_filter.py`. The default
-`self_filter_radius:=0.6` removes every point whose horizontal distance from
-`base_link` is at most 0.6 m, regardless of height. This excludes the robot's
-own returns; nearby external objects inside that same cylinder are also removed.
+`nuc_hardware.launch.py` passes its `footprint` polygon to `robot_self_filter.py`.
+With a nonempty polygon, the filter removes points inside or on that body
+outline in `base_link`, at all heights. It preserves external points immediately
+outside the outline, including points closer than 0.6 m to the body center.
+The polygon is a configured exclusion outline, not a measurement of actual
+body panels, wheels, or moving gimbal overhang.
 
-The filter uses the transform at the cloud timestamp, including the moving big
-yaw and calibrated lidar mount. It preserves the input sensor frame, timestamp,
-and complete retained point records so costmap clearing retains the true sensor
-origin. Nonfinite points are discarded. Missing timestamped transforms cause
-brief queueing followed by dropping stale clouds, without an unfiltered fallback.
+Without a footprint (legacy mapping/direct-node use), the filter retains the
+`self_filter_radius:=0.6` cylinder behavior. This fallback also removes external
+objects in that cylinder and must not be used to claim near-field avoidance.
+With a polygon supplied, the radius does not enlarge the exclusion region.
 
-Data routes:
+The filter uses the transform at the cloud timestamp, including moving big yaw
+and the lidar mount. Input frame, timestamp and retained point records remain
+unchanged, preserving the true sensor origin for costmap clearing. Nonfinite
+points are discarded. Missing timestamped transforms cause queueing followed by
+dropping stale clouds, without an unfiltered fallback.
 
-- Raw `/livox/lidar` continues to feed LIO.
-- `/livox/lidar_filtered` feeds `pointcloud_to_laserscan` and both Nav2 STVL layers.
-- `/scan` therefore supplies self-filtered observations to SLAM/localization.
+Raw `/livox/lidar` feeds LIO. `/livox/lidar_filtered` feeds both Nav2 STVL layers
+and `pointcloud_to_laserscan`; `/scan` supplies SLAM/localization. Scan conversion
+now sets `range_min=0.0` so it adds no radial blind region beyond body exclusion
+and the sensor's own measurement limits. Separately launched Nav2 sessions must
+also use `/livox/lidar_filtered` for both STVL observation sources.
 
-Separately launched Nav2 sessions must also set both
-`stvl_voxel_layer.livox_source.topic` values to `/livox/lidar_filtered`.
-Existing map cells from earlier scans are not erased by changing the input;
-save the old map before starting a fresh mapping session if needed.
+## Stationary test and fix, 2026-12-05
 
-Tests cover the radius boundary, vertical cylinder, mounting/yaw transform,
-nonfinite points, byte order, organized row padding, and preservation of extra
-point fields. Run the package's `test_robot_self_filter.py` and
-`test_hardware_launch.py` in the ROS 2 environment.
+The first 55-second paper-box trial received 538 scans and 545 odometry messages.
+Forward distance fell from about 1.2 m to 0.613 m, then jumped back to distant
+returns; every scan's nearest return remained at or above 0.6 m. The running
+filter excluded a 0.6 m cylinder; scan conversion separately excluded 0.5 m.
+This is evidence of a near-field blind region, not a physical stopping test.
 
-## NUC verification, 2026-12-05
+The NUC local/global costmaps currently use x=+/-0.4 m, y=+/-0.3 m (80x60 cm).
+Firmware records 60x60 cm wheel-center spacing; that does not establish body
+outer dimensions. This fix reuses the configured polygon without declaring
+its physical dimensions verified. Body-interior returns remain excluded.
 
-- Package build succeeded; filter, launch and chassis geometry tests: 16 passed.
-- Five-second live check: 48 filtered clouds containing 553,359 points;
-  zero points within 0.6 m of `base_link`, minimum retained radius 0.60000168 m.
-  The raw-cloud sample contained 414,719 points within the exclusion cylinder.
-- `/scan` ran at 10 Hz. Both active Nav2 costmaps were confirmed as subscribers
-  of `/livox/lidar_filtered`; mapping RViz now displays this topic as well.
-- After restoring the separate drive bridge, lidar, scan and chassis odometry
-  ran at 10 Hz, big yaw feedback at 50 Hz, and the local costmap was publishing.
-  Drive output is enabled and autoaim disabled; no navigation goal was sent.
-- The pre-filter room map was saved on the NUC under
-  `/home/rm/cod_deploy/backups/self_filter_20261205/room_before_filter` before
-  restarting mapping to avoid retaining old self-return map cells.
+Regression tests cover nearby front/side/rear obstacles, polygon boundaries,
+both vertex orders, body/sensor transforms, invalid coordinates, and existing
+cylinder, endian, padding and record preservation cases. Run
+`test_robot_self_filter.py` and `test_hardware_launch.py` locally under ROS 2.
+The robot must remain stationary with drive disabled until paper-box retesting
+and command-direction/stopping checks are complete. No firmware flashing is
+part of this change.

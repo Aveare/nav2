@@ -74,3 +74,32 @@ def test_invalid_layout():
     msg.row_step = 1
     with pytest.raises(ValueError, match='layout'):
         filter_cloud(msg, np.eye(4), .6)
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_footprint_preserves_nearby_external_obstacles(reverse):
+    polygon = [[.4, .3], [.4, -.3], [-.4, -.3], [-.4, .3]]
+    if reverse:
+        polygon.reverse()
+    msg = cloud([(.4, 0., 0., 1), (0., -.3, 0., 2), (.4, .3, 0., 3),
+                 (.45, 0., 0., 4), (0., .35, 0., 5), (-.45, 0., 0., 6),
+                 (0., -.35, 0., 7), (.2, .2, 0., 8), (math.nan, 0., 0., 9)])
+    output = filter_cloud(msg, np.eye(4), .6, polygon)
+    assert output.width == 4
+    assert bytes(output.data) == bytes(msg.data)[48:112]
+    assert output.header == msg.header
+
+
+def test_footprint_uses_cloud_time_body_transform():
+    matrix = transform([0., 0., .474], [0., 0., 2**-.5, 2**-.5])
+    polygon = [[.4, .3], [.4, -.3], [-.4, -.3], [-.4, .3]]
+    msg = cloud([(.35, 0., 0., 1), (0., .35, 0., 2)])
+    output = filter_cloud(msg, matrix, .6, polygon)
+    assert bytes(output.data) == bytes(msg.data)[:16]
+
+
+@pytest.mark.parametrize('polygon', [[[0., 0.]], [[0., 0., 0.]] * 3,
+                                    [[0., 0.], [1., 0.], [0., math.nan]]])
+def test_invalid_footprint(polygon):
+    with pytest.raises(ValueError, match='footprint'):
+        filter_cloud(cloud([(1., 0., 0., 0)]), np.eye(4), .6, polygon)

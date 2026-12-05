@@ -8,6 +8,7 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Opaq
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from nav2_common.launch import RewrittenYaml
 
 
@@ -45,14 +46,15 @@ def setup(context):
             'extrinsic_T': lio['extrinsic_T'], 'extrinsic_R': lio['extrinsic_R'],
             'imu_extrinsics_confirmed': True}]),
         Node(package='cod_nuc_bringup', executable='robot_self_filter.py', output='screen',
-             parameters=[{'radius': self_filter_radius}]),
+             parameters=[{'radius': self_filter_radius,
+                          'footprint': ParameterValue(value('footprint', '[]'), value_type=str)}]),
         Node(package='pointcloud_to_laserscan', executable='pointcloud_to_laserscan_node',
              name='pointcloud_to_laserscan', output='screen',
              remappings=[('cloud_in', '/livox/lidar_filtered'), ('scan', '/scan')], parameters=[{
                  'target_frame': 'base_link', 'transform_tolerance': 0.2,
                  'min_height': 0.1, 'max_height': 1.0, 'scan_time': 0.1,
                  'angle_min': -3.141592653589793, 'angle_max': 3.141592653589793,
-                 'angle_increment': 0.008726646259972, 'range_min': 0.5,
+                 'angle_increment': 0.008726646259972, 'range_min': 0.0,
                  'range_max': 20.0, 'use_inf': True, 'use_sim_time': False}]),
     ]
     if enabled('start_lidar'):

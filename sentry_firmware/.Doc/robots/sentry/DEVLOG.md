@@ -901,3 +901,8 @@ FF=0 时合成 300°/s 关节运动力矩恒 0、重锚冻结-恢复路径语义
 
 - `.Doc/history/开发史.md` 附录 I：按 `[SENTRY]` 或日期检索 2026-11 的哨兵条目。
 - 开发史第十六、十七章：哨兵整机与功率标定过程。
+
+
+### DEV-20261205-173000 [SENTRY] Sync upstream fixed front reference (pending flash)
+
+Synced config_gimbal.h from youyucat/RM-JIT-CR@sentry 5def7f9: fixed front reference -1.82426735 rad and disable reference recapture on unlock. This is the upstream correction of the measured rear-facing -4.96586 rad reference by pi. No flashing or vehicle activation is authorized by this source sync. Local ARM/profile verification is required; running NUC/STM32 behavior is unchanged until an explicit deployment/flash. shaobin remains 593d6af.

@@ -151,13 +151,12 @@
 
 #define SENTRY_BIG_YAW_FRONT_ALIGN_VALID 1u /* [移植/待实测] RM_shaobin2 */
 
-#define SENTRY_BIG_YAW_FRONT_ALIGN_RAD (-1.52914f) /* [实测 2026-11-26] 人工摆正云台后的多圈位置 */
+#define SENTRY_BIG_YAW_FRONT_ALIGN_RAD (-1.82426735f) /* [理论 2026-12-05] 用户确认车尾 -4.96586 rad,加 π 换算车头 */
 
-#define SENTRY_BIG_YAW_FRONT_ALIGN_AT_UNLOCK 1u
-/* [配置 2026-11-28] 1=解锁标定车头(用户要求,替代上电标定):每次从零力态解锁进受控态的那一拍,
- * 把当前大 yaw 关节角锁定为前方参考;退出受控即清除,下次解锁重新标定。
- * 操作:解锁前把枪口摆到车头方向(与步兵"解锁回正"同习惯)。
- * 0=退回编译常量 SENTRY_BIG_YAW_FRONT_ALIGN_RAD(旧行为)。 */
+#define SENTRY_BIG_YAW_FRONT_ALIGN_AT_UNLOCK 0u
+/* [配置 2026-12-05] 0=固定使用实测车头零位,急停/解锁不再改变相对角参考。
+ * 1=每次进入受控态把当前位置重新定义为车头;仅用于临时重新标定。
+ * 固定零位依赖电机累计位置参考,重上电或反馈中断后须复核机械正前。 */
 
 #define SENTRY_BIG_YAW_IMU_DIRECTION 1.0f /* [移植/待实测] RM_shaobin2 */
 

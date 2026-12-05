@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Remove a base_link-centered XY cylinder; preserve sensor records and origin."""
+"""Remove body returns in base_link; preserve sensor records and origin."""
+import ast
 from collections import deque
 from copy import deepcopy
 import math
@@ -15,12 +16,16 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from chassis_geometry import transform
 
 
-def filter_cloud(msg, base_from_sensor, radius):
+def filter_cloud(msg, base_from_sensor, radius, footprint=None):
     matrix = np.asarray(base_from_sensor, dtype=float)
     if not math.isfinite(radius) or radius < 0:
         raise ValueError('radius must be finite and nonnegative')
     if matrix.shape != (4, 4) or not np.isfinite(matrix).all():
         raise ValueError('invalid transform')
+    polygon = np.asarray(footprint if footprint is not None else [], dtype=float)
+    if polygon.size and (polygon.ndim != 2 or polygon.shape[1] != 2
+                         or len(polygon) < 3 or not np.isfinite(polygon).all()):
+        raise ValueError('footprint must contain at least 3 finite xy points')
     output = deepcopy(msg)
     output.height, output.width, output.row_step = 1, 0, 0
     output.data = b''
@@ -42,8 +47,25 @@ def filter_cloud(msg, base_from_sensor, radius):
             buffer=msg.data, offset=field.offset, strides=(msg.row_step, msg.point_step)))
     xyz = np.stack(axes, axis=-1).astype(np.float64)
     base = xyz @ matrix[:3, :3].T + matrix[:3, 3]
-    keep = (np.isfinite(base).all(axis=-1)
-            & (np.sum(base[..., :2] ** 2, axis=-1) > (radius + 1e-6) ** 2))
+    if polygon.size:
+        x, y = base[..., 0], base[..., 1]
+        inside = np.zeros(x.shape, dtype=bool)
+        boundary = np.zeros(x.shape, dtype=bool)
+        for a, b in zip(polygon, np.roll(polygon, -1, axis=0)):
+            dx, dy = b - a
+            cross = (x - a[0]) * dy - (y - a[1]) * dx
+            boundary |= ((np.abs(cross) <= 1e-6 * math.hypot(dx, dy))
+                         & (x >= min(a[0], b[0]) - 1e-6)
+                         & (x <= max(a[0], b[0]) + 1e-6)
+                         & (y >= min(a[1], b[1]) - 1e-6)
+                         & (y <= max(a[1], b[1]) + 1e-6))
+            if dy != 0:
+                inside ^= (((a[1] > y) != (b[1] > y))
+                           & (x < a[0] + (y - a[1]) * dx / dy))
+        outside = ~(inside | boundary)
+    else:
+        outside = np.sum(base[..., :2] ** 2, axis=-1) > (radius + 1e-6) ** 2
+    keep = np.isfinite(base).all(axis=-1) & outside
     records = np.ndarray((msg.height, msg.width, msg.point_step), dtype=np.uint8,
                          buffer=msg.data, strides=(msg.row_step, msg.point_step, 1))
     output.width = int(np.count_nonzero(keep))
@@ -56,11 +78,13 @@ class RobotSelfFilter(Node):
     def __init__(self):
         super().__init__('robot_self_filter')
         self.radius = float(self.declare_parameter('radius', 0.6).value)
+        self.footprint = ast.literal_eval(self.declare_parameter('footprint', '[]').value)
         self.max_age = float(self.declare_parameter('max_sample_age', 0.3).value)
         if not math.isfinite(self.radius) or self.radius < 0:
             raise ValueError('radius must be finite and nonnegative')
         if not math.isfinite(self.max_age) or self.max_age <= 0:
             raise ValueError('max_sample_age must be finite and positive')
+        filter_cloud(PointCloud2(), np.eye(4), self.radius, self.footprint)
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
         self.pending = deque(maxlen=5)
@@ -88,7 +112,7 @@ class RobotSelfFilter(Node):
             try:
                 matrix = transform([tf.translation.x, tf.translation.y, tf.translation.z],
                                    [tf.rotation.x, tf.rotation.y, tf.rotation.z, tf.rotation.w])
-                self.publisher.publish(filter_cloud(msg, matrix, self.radius))
+                self.publisher.publish(filter_cloud(msg, matrix, self.radius, self.footprint))
             except ValueError as exc:
                 self.get_logger().error(str(exc), throttle_duration_sec=5.0)
 
