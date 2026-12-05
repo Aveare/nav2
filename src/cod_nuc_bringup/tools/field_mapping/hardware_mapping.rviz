@@ -69,7 +69,7 @@ Visualization Manager:
       Axis: Z
       Decay Time: 0
       Enabled: true
-      Name: Livox Lidar
+      Name: Livox Lidar (Self Filtered)
       Size (Pixels): 3
       Size (m): 0.03
       Style: Points
@@ -78,7 +78,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Best Effort
-        Value: /livox/lidar
+        Value: /livox/lidar_filtered
       Value: true
     - Alpha: 0.7
       Autocompute Intensity Bounds: true

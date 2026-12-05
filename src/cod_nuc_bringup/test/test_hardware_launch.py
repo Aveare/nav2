@@ -38,6 +38,7 @@ class HardwareLaunchTest(unittest.TestCase):
             self.assertEqual(packages.count('nav2_amcl'), int(mode == 'localization'))
             executables = [perform_substitutions(context, normalize_to_list_of_substitutions(node.node_executable)) for node in actions if isinstance(node, Node)]
             self.assertEqual(executables.count('spawn_initial_pose.py'), int(mode == 'localization'))
+            self.assertEqual(executables.count('robot_self_filter.py'), 1)
             for action in actions:
                 if isinstance(action, IncludeLaunchDescription):
                     args = dict(action.launch_arguments)
@@ -52,7 +53,7 @@ class HardwareLaunchTest(unittest.TestCase):
                                 self.assertEqual(p['footprint'], context.launch_configurations['footprint'])
                                 self.assertAlmostEqual(p['robot_radius'], .5)
                                 self.assertEqual(p['stvl_voxel_layer']['observation_sources'], 'livox_source')
-                                self.assertEqual(p['stvl_voxel_layer']['livox_source']['topic'], '/livox/lidar')
+                                self.assertEqual(p['stvl_voxel_layer']['livox_source']['topic'], '/livox/lidar_filtered')
                             self.assertEqual(params['velocity_smoother']['ros__parameters']['max_velocity'], [.35, .35, .5])
                             self.assertAlmostEqual(params['behavior_server']['ros__parameters']['robot_radius'], .5)
                         finally:
@@ -83,6 +84,16 @@ class HardwareLaunchTest(unittest.TestCase):
         ld = hardware.generate_launch_description()
         serial_arg = [e for e in ld.entities if getattr(e, 'name', None) == 'serial_port'][0]
         self.assertEqual(perform_substitutions(context, serial_arg.default_value), 'auto')
+
+    def test_self_filter_radius_validation_and_default(self):
+        context = self.context('mapping')
+        for value in ('-0.1', 'nan', 'inf'):
+            context.launch_configurations['self_filter_radius'] = value
+            with self.assertRaisesRegex(ValueError, 'self_filter_radius'):
+                hardware.setup(context)
+        ld = hardware.generate_launch_description()
+        radius_arg = [e for e in ld.entities if getattr(e, 'name', None) == 'self_filter_radius'][0]
+        self.assertEqual(perform_substitutions(context, radius_arg.default_value), '0.6')
 
 
 if __name__ == '__main__':

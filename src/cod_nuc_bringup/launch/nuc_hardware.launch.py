@@ -29,6 +29,9 @@ def setup(context):
         raise ValueError('Hardware output requires fixed, calibrated T_I_L (extrinsic_est_en=false)')
     if not enabled('imu_extrinsics_confirmed'):
         raise ValueError('MID-360S internal T_I_L is unverified: calibrate lio_params_file, then set imu_extrinsics_confirmed:=true')
+    self_filter_radius = float(value('self_filter_radius', '0.6'))
+    if not math.isfinite(self_filter_radius) or self_filter_radius < 0:
+        raise ValueError('self_filter_radius must be finite and nonnegative')
     def include(path, args=None):
         return IncludeLaunchDescription(PythonLaunchDescriptionSource(path),
                                         launch_arguments=(args or {}).items())
@@ -41,9 +44,11 @@ def setup(context):
         Node(package='cod_nuc_bringup', executable='chassis_odometry.py', output='screen', parameters=[{
             'extrinsic_T': lio['extrinsic_T'], 'extrinsic_R': lio['extrinsic_R'],
             'imu_extrinsics_confirmed': True}]),
+        Node(package='cod_nuc_bringup', executable='robot_self_filter.py', output='screen',
+             parameters=[{'radius': self_filter_radius}]),
         Node(package='pointcloud_to_laserscan', executable='pointcloud_to_laserscan_node',
              name='pointcloud_to_laserscan', output='screen',
-             remappings=[('cloud_in', '/livox/lidar'), ('scan', '/scan')], parameters=[{
+             remappings=[('cloud_in', '/livox/lidar_filtered'), ('scan', '/scan')], parameters=[{
                  'target_frame': 'base_link', 'transform_tolerance': 0.2,
                  'min_height': 0.1, 'max_height': 1.0, 'scan_time': 0.1,
                  'angle_min': -3.141592653589793, 'angle_max': 3.141592653589793,
@@ -95,7 +100,7 @@ def setup(context):
         for costmap in ('local_costmap', 'global_costmap'):
             prefix = costmap + '.' + costmap + '.ros__parameters.stvl_voxel_layer.'
             rewrites[prefix + 'observation_sources'] = 'livox_source'
-            rewrites[prefix + 'livox_source.topic'] = '/livox/lidar'
+            rewrites[prefix + 'livox_source.topic'] = '/livox/lidar_filtered'
         nodes.append(include(os.path.join(cod, 'launch', 'navigation_launch.py'), {
             'params_file': RewrittenYaml(source_file=value('nav2_params_file'), param_rewrites=rewrites, convert_types=True),
             'use_sim_time': 'false', 'use_composition': 'False'}))
@@ -125,6 +130,7 @@ def generate_launch_description():
         DeclareLaunchArgument('waypoints_file', default_value=''),
         DeclareLaunchArgument('imu_extrinsics_confirmed', default_value='false'),
         DeclareLaunchArgument('footprint', default_value='[]'),
+        DeclareLaunchArgument('self_filter_radius', default_value='0.6'),
         DeclareLaunchArgument('auto_initial_pose', default_value='true'),
         DeclareLaunchArgument('spawn_side', default_value='auto'),
         DeclareLaunchArgument('red_spawn_file', default_value=''),

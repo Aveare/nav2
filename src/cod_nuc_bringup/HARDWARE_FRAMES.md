@@ -70,11 +70,12 @@ localization 启动 map_server、AMCL 和生命周期管理器，采用 OmniMoti
 必须在 map 中设置 /initialpose。mapping 只启动 SLAM Toolbox，开启 map/odom
 动态发布，不启动 AMCL、map_server 或静态 map/odom。
 
-激光切片在 base_link 中处理原始点云，Z 范围暂沿用 0.1~1.0 m（离地约
-0.165~1.065 m），后续按障碍物实测调整。Nav2 两张代价地图在新入口中仅使用
-原始 /livox/lidar 作为雷达观测；没有误接旧的雷达系车体裁剪结果，也没有启动
-尚未标定安装 TF 的深度相机。车体过滤与快速平台旋转下的逐点去畸变仍需实测，
-不能把一次整帧 TF 投影视为逐点补偿。
+实车入口先按采样时刻 TF，将水平距离 base_link 不超过 0.6 m 的点剔除，
+输出 /livox/lidar_filtered。激光切片及 Nav2 两张代价地图均使用此过滤点云，
+LIO 保持使用原始 /livox/lidar。Z 切片范围暂沿用 0.1~1.0 m（离地约
+0.165~1.065 m），后续按障碍物实测调整。过滤保留传感器坐标系及完整点记录；
+范围内的外部物体也会被剔除。配置、实测结果与限制见 [SELF_FILTER.md](SELF_FILTER.md)。
+快速平台旋转下的逐点去畸变仍需实测，不能把整帧 TF 投影视为逐点补偿。
 
 ### RViz 原始点云显示
 
