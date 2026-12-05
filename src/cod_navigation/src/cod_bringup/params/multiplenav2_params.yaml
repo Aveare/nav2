@@ -62,7 +62,7 @@ controller_server:
   ros__parameters:
     use_sim_time: False
     odom_topic: /Odometry
-    controller_frequency: 50.0
+    controller_frequency: 10.0
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.001
     min_theta_velocity_threshold: 0.001
@@ -77,38 +77,38 @@ controller_server:
     general_goal_checker:
       stateful: True
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.30 #放宽到25cm，高速omni机器人10cm太严导致绕圈
-      yaw_goal_tolerance: 6.28
+      xy_goal_tolerance: 0.15
+      yaw_goal_tolerance: 0.17 # 到点后仍需对准目标朝向，约 10 度
     FollowPath:
       plugin: "goal_approach_controller::GoalApproachController"
       inner_plugin: "nav2_mppi_controller::MPPIController"
-      approach_distance: 0.8 # 低速首测：提前减速，预留延迟与滑移距离
-      approach_velocity: 0.15
+      approach_distance: 0.5
+      approach_velocity: 0.07
       direct_approach_kp: 1.0 # 直接驱动禁用时不生效
       direct_approach_distance: 0.0 # 禁用绕过 MPPI 避障的直接驱动分支
-      time_steps: 80 # 80 * 0.02 = 1.6 s 预测时域
-      model_dt: 0.02 # 与 50 Hz 控制周期一致
-      batch_size: 1500 #控制器的采样数。
+      time_steps: 60 # 低速下保留 6 s 预测，覆盖路径前方的跟随点
+      model_dt: 0.1 # 与 10 Hz 控制周期一致
+      batch_size: 600 # 减少室内碰撞评估的计算量
 
-      vx_std: 0.15
-      vy_std: 0.15
-      wz_std: 0.15
+      vx_std: 0.035
+      vy_std: 0.035
+      wz_std: 0.08
 
-      vx_max: 0.35 # 每轴限速；对角线合速度最多约 0.50 m/s
-      vy_max: 0.35
-      wz_max: 0.5
+      vx_max: 0.07 # 对角线合速度不超过约 0.10 m/s
+      vy_max: 0.07
+      wz_max: 0.15
 
-      vx_min: -0.35
-      vy_min: -0.35
-      wz_min: -0.5
+      vx_min: -0.07
+      vy_min: -0.07
+      wz_min: -0.15
 
-      ax_max: 0.35 # 首测保守加速，待抓地力实测后调整
-      ay_max: 0.35
-      az_max: 0.5
+      ax_max: 0.15
+      ay_max: 0.15
+      az_max: 0.3
 
-      ax_min: -0.5 # 不假定实机具备 3.5 m/s^2 制动能力
-      ay_min: -0.5
-      az_min: -0.5
+      ax_min: -0.25
+      ay_min: -0.25
+      az_min: -0.3
 
       iteration_count: 1
       prune_distance: 1.7 #高速下提前剪枝已通过的路径点
@@ -123,7 +123,7 @@ controller_server:
       TrajectoryVisualizer:
         trajectory_step: 5 #是指在可视化轨迹时，每隔多少个轨迹点绘制一个点。
         time_step: 3 #是指在可视化轨迹时，每隔多少个时间步长绘制一个点。
-      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "PathFollowCritic", "PathAlignCritic", "ObstaclesCritic"]
+      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathFollowCritic", "PathAlignCritic", "ObstaclesCritic"]
 
       ConstraintCritic:
         enabled: true
@@ -135,6 +135,12 @@ controller_server:
         cost_power: 1
         cost_weight: 20.0 #配合二次惩罚适当调整权重
         threshold_to_consider: 3.0
+
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 6.0
+        threshold_to_consider: 0.5
 
       ObstaclesCritic: #开启提供额外的障碍物排斥力
         enabled: true
@@ -161,7 +167,7 @@ controller_server:
         cost_power: 1
         cost_weight: 8.0
         offset_from_furthest: 5 #关注路径前方更远的点
-        threshold_to_consider: 3.0 #缩小关闭距离，让路径跟随一直引导到接近目标，防止圆周运动
+        threshold_to_consider: 0.15 # 到达位置容差前持续沿避障路径走，不能在 3 m 内提前关闭
 
       PathAlignCritic: #让轨迹方向与路径对齐，高速下更平滑
         enabled: true
@@ -169,15 +175,15 @@ controller_server:
         cost_weight: 15.0
         max_path_occupancy_ratio: 0.05
         trajectory_point_step: 4
-        threshold_to_consider: 3.0 #与PathFollowCritic同步，在接近目标前持续提供方向引导
-        offset_from_furthest: 20
+        threshold_to_consider: 0.3 # 最后 30 cm 留给目标位置和朝向收敛
+        offset_from_furthest: 4 # 低速预测能覆盖的前方路径点
         use_path_orientations: false #omni机器人用运动方向而非朝向
 
 local_costmap:
   local_costmap:
     ros__parameters:
-      update_frequency: 20.0
-      publish_frequency: 20.0
+      update_frequency: 10.0
+      publish_frequency: 5.0
       global_frame: odom
       robot_base_frame: base_link
       use_sim_time: False
@@ -266,15 +272,15 @@ global_costmap:
     ros__parameters:
       width: 50
       height: 50
-      update_frequency: 20.0
-      publish_frequency: 20.0
+      update_frequency: 2.0
+      publish_frequency: 2.0
       global_frame: map
       robot_base_frame: base_link
-      rolling_window: true
+      rolling_window: false # 全局地图按静态房间地图大小加载，局部地图继续滚动
       use_sim_time: False
       robot_radius: 0.2
       footprint: "[ [0.15, 0.15], [0.15, -0.15], [-0.15, -0.15], [-0.15, 0.15] ]"
-      resolution: 0.04
+      resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
       static_layer:
@@ -441,9 +447,9 @@ behavior_server:
     robot_base_frame: base_link
     transform_tolerance: 0.1
     simulate_ahead_time: 2.0
-    max_rotational_vel: 0.5
-    min_rotational_vel: 0.1
-    rotational_acc_lim: 0.5
+    max_rotational_vel: 0.15
+    min_rotational_vel: 0.05
+    rotational_acc_lim: 0.3
     # params for pb_nav2_behaviors/BackUpFreeSpace
     robot_radius: 0.2
     max_radius: 3.5
@@ -468,14 +474,14 @@ waypoint_follower:
 
 velocity_smoother:
   ros__parameters:
-    smoothing_frequency: 30.0
+    smoothing_frequency: 20.0
     scale_velocities: True # 饱和时保持平移/旋转比例
     feedback: "OPEN_LOOP"
-    max_velocity: [0.35, 0.35, 0.5]
-    min_velocity: [-0.35, -0.35, -0.5]
+    max_velocity: [0.07, 0.07, 0.15]
+    min_velocity: [-0.07, -0.07, -0.15]
     deadband_velocity: [0.0, 0.0, 0.0] # 避免低速接近时被死区截断
     velocity_timeout: 0.2 # 上游停更后开始减速；不是底盘硬件急停
-    max_accel: [0.35, 0.35, 0.5]
-    max_decel: [-0.5, -0.5, -0.5]
+    max_accel: [0.15, 0.15, 0.3]
+    max_decel: [-0.25, -0.25, -0.3]
     odom_topic: "/Odometry"
     odom_duration: 0.1
