@@ -50,6 +50,8 @@ class HardwareLaunchTest(unittest.TestCase):
                         self.assertEqual(params['footprint'], context.launch_configurations['footprint'])
                     else:
                         self.assertEqual(params['range_min'], 0.0)
+                        self.assertAlmostEqual(params['min_height'], 0.15)
+                        self.assertAlmostEqual(params['max_height'], 0.70)
             for action in actions:
                 if isinstance(action, IncludeLaunchDescription):
                     args = dict(action.launch_arguments)
@@ -65,7 +67,8 @@ class HardwareLaunchTest(unittest.TestCase):
                                 self.assertAlmostEqual(p['robot_radius'], .5)
                                 self.assertEqual(p['stvl_voxel_layer']['observation_sources'], 'livox_source')
                                 self.assertEqual(p['stvl_voxel_layer']['livox_source']['topic'], '/livox/lidar_filtered')
-                            self.assertEqual(params['velocity_smoother']['ros__parameters']['max_velocity'], [.07, .07, .15])
+                            self.assertEqual(params['velocity_smoother']['ros__parameters']['max_velocity'], [.12, .12, .3])
+                            self.assertAlmostEqual(params['local_costmap']['local_costmap']['ros__parameters']['resolution'], .025)
                             self.assertAlmostEqual(params['behavior_server']['ros__parameters']['robot_radius'], .5)
                         finally:
                             Path(filename).unlink()
