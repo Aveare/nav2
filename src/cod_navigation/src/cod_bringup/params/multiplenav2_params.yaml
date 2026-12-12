@@ -8,8 +8,8 @@ bt_navigator:
     bt_loop_duration: 10
     timeout: 100
     wait_for_service_timeout: 1000
-    default_nav_to_pose_bt_xml: $(find-pkg-share nav2_bt_navigator)/behavior_trees/navigate_to_pose_w_replanning_and_recovery.xml
-    default_nav_through_poses_bt_xml: $(find-pkg-share nav2_bt_navigator)/behavior_trees/navigate_through_poses_w_replanning_and_recovery.xml
+    default_nav_to_pose_bt_xml: $(find-pkg-share cod_bringup)/behavior_trees/navigate_to_pose_w_replanning_and_recovery.xml
+    default_nav_through_poses_bt_xml: $(find-pkg-share cod_bringup)/behavior_trees/navigate_through_poses_w_replanning_and_recovery.xml
     plugin_lib_names:
       - nav2_compute_path_to_pose_action_bt_node
       - nav2_compute_path_through_poses_action_bt_node
@@ -90,9 +90,9 @@ controller_server:
       model_dt: 0.1 # 与 10 Hz 控制周期一致
       batch_size: 1200 # 提高窄缝采样密度
 
-      vx_std: 0.06
-      vy_std: 0.06
-      wz_std: 0.12
+      vx_std: 0.08
+      vy_std: 0.10
+      wz_std: 0.15
 
       vx_max: 0.12 # 低速高精度插缝避让基线
       vy_max: 0.12
@@ -118,7 +118,7 @@ controller_server:
       motion_model: "Omni" #控制器的运动模型。
       visualize: false #是否可视化。
       reset_period: 1.0 # 避免短暂计算抖动频繁重置优化器
-      retry_attempt_limit: 2 #软重置的尝试次数
+      retry_attempt_limit: 3 #软重置的尝试次数
       regenerate_noises: true
       TrajectoryVisualizer:
         trajectory_step: 5 #是指在可视化轨迹时，每隔多少个轨迹点绘制一个点。
@@ -172,7 +172,7 @@ controller_server:
       PathAlignCritic: #让轨迹方向与路径对齐，高速下更平滑
         enabled: true
         cost_power: 1
-        cost_weight: 8.0
+        cost_weight: 4.0
         max_path_occupancy_ratio: 0.05
         trajectory_point_step: 4
         threshold_to_consider: 0.3 # 最后 30 cm 留给目标位置和朝向收敛
