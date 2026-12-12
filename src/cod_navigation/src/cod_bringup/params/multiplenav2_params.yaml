@@ -201,7 +201,7 @@ local_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.15     # 消除移动/旋转残影糊墙
+        voxel_decay: 0.10     # 10Hz 及时清零旧体素，避免旋转时双帧重影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.025   # 与 2.5cm 栅格对齐
         track_unknown_space: true   #default space is unknown
@@ -269,7 +269,7 @@ global_costmap:
     ros__parameters:
       width: 50
       height: 50
-      update_frequency: 5.0
+      update_frequency: 10.0
       publish_frequency: 5.0
       global_frame: map
       robot_base_frame: base_link
@@ -291,7 +291,7 @@ global_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.25     #seconds if linear, e^n if exponential
+        voxel_decay: 0.12     # 缩短全球层残影窗口，减少旋转时与静态地图错位叠加
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.05   #meters
         track_unknown_space: true   #default space is unknown
@@ -303,7 +303,7 @@ global_costmap:
         obstacle_range: 3.0    #meters
         origin_z: 0.15    #meters
         publish_voxel_map: false   # default off
-        transform_tolerance: 0.3    # seconds
+        transform_tolerance: 0.25    # seconds
         mapping_mode: false  # default off, saves map not for navigation
         map_save_duration: 60.0     #default 60s, how often to autosave
         observation_sources: livox_source realsense_source
