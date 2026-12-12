@@ -83,32 +83,32 @@ controller_server:
       plugin: "goal_approach_controller::GoalApproachController"
       inner_plugin: "nav2_mppi_controller::MPPIController"
       approach_distance: 0.5
-      approach_velocity: 0.07
+      approach_velocity: 0.12
       direct_approach_kp: 1.0 # 直接驱动禁用时不生效
       direct_approach_distance: 0.0 # 禁用绕过 MPPI 避障的直接驱动分支
       time_steps: 60 # 低速下保留 6 s 预测，覆盖路径前方的跟随点
       model_dt: 0.1 # 与 10 Hz 控制周期一致
       batch_size: 1200 # 提高窄缝采样密度
 
-      vx_std: 0.08
-      vy_std: 0.10
-      wz_std: 0.15
+      vx_std: 0.12
+      vy_std: 0.14
+      wz_std: 0.25
 
-      vx_max: 0.12 # 低速高精度插缝避让基线
-      vy_max: 0.12
-      wz_max: 0.30
+      vx_max: 0.25 # 实车测试提速（下位机上限 0.35 m/s）
+      vy_max: 0.25
+      wz_max: 0.50 # 对齐当前 C 板固件上限 SENTRY_NAVIGATION_MAX_WZ_RAD_S=0.5f
 
-      vx_min: -0.12
-      vy_min: -0.12
-      wz_min: -0.30
+      vx_min: -0.25
+      vy_min: -0.25
+      wz_min: -0.50
 
-      ax_max: 0.25
-      ay_max: 0.25
-      az_max: 0.5
+      ax_max: 0.50
+      ay_max: 0.50
+      az_max: 0.80
 
-      ax_min: -0.35
-      ay_min: -0.35
-      az_min: -0.5
+      ax_min: -0.50
+      ay_min: -0.50
+      az_min: -0.80
 
       iteration_count: 2
       prune_distance: 1.7 #高速下提前剪枝已通过的路径点
@@ -444,9 +444,9 @@ behavior_server:
     robot_base_frame: base_link
     transform_tolerance: 0.3
     simulate_ahead_time: 2.0
-    max_rotational_vel: 0.30
+    max_rotational_vel: 0.50
     min_rotational_vel: 0.05
-    rotational_acc_lim: 0.5
+    rotational_acc_lim: 0.80
     # params for pb_nav2_behaviors/BackUpFreeSpace
     robot_radius: 0.2
     max_radius: 1.0
@@ -474,11 +474,11 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: True # 饱和时保持平移/旋转比例
     feedback: "OPEN_LOOP"
-    max_velocity: [0.12, 0.12, 0.30]
-    min_velocity: [-0.12, -0.12, -0.30]
+    max_velocity: [0.25, 0.25, 0.50]
+    min_velocity: [-0.25, -0.25, -0.50]
     deadband_velocity: [0.0, 0.0, 0.0] # 避免低速接近时被死区截断
     velocity_timeout: 0.2 # 上游停更后开始减速；不是底盘硬件急停
-    max_accel: [0.25, 0.25, 0.5]
-    max_decel: [-0.35, -0.35, -0.5]
+    max_accel: [0.50, 0.50, 0.80]
+    max_decel: [-0.50, -0.50, -0.80]
     odom_topic: "/Odometry"
     odom_duration: 0.1

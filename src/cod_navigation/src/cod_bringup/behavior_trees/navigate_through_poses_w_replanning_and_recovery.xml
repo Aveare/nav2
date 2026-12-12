@@ -38,7 +38,7 @@
                                 service_name="global_costmap/clear_entirely_global_costmap"/>
           </Sequence>
           <BackUp backup_dist="0.25"
-                  backup_speed="0.10"/>
+                  backup_speed="0.18"/>
         </RoundRobin>
       </ReactiveFallback>
     </RecoveryNode>
