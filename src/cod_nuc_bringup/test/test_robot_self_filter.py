@@ -103,3 +103,49 @@ def test_footprint_uses_cloud_time_body_transform():
 def test_invalid_footprint(polygon):
     with pytest.raises(ValueError, match='footprint'):
         filter_cloud(cloud([(1., 0., 0., 0)]), np.eye(4), .6, polygon)
+
+
+def test_tilted_ground_and_isolated_outlier_filtering():
+    # Simulate a 2-degree tilted floor (z = -0.05 + x * tan(2 deg)):
+    # uphill floor at x=2..4m reaches z = +0.02..+0.09m (crosses naive 0.02m threshold).
+    slope = math.tan(math.radians(2.0))
+    pts = []
+    for ix in range(-15, 21):
+        x = ix * 0.2
+        for iy in range(-5, 6):
+            y = iy * 0.2
+            if math.hypot(x, y) < 0.6:
+                continue
+            pts.append((x, y, -0.05 + slope * x, 10))
+    # Add a dense real low obstacle (e.g. stool leg / wheel cluster) at (2.0, 0.0, z=0.12..0.24)
+    obs_pts = [(2.0 + 0.01 * dx, 0.01 * dy, 0.12 + 0.03 * dz, 99)
+               for dx in range(3) for dy in range(3) for dz in range(4)]
+    # Add 3 isolated stray fly-points in open empty space
+    fly_pts = [(1.2, 0.8, 0.25, 1), (-1.5, 1.0, 0.30, 2), (2.5, -1.2, 0.18, 3)]
+    msg = cloud(pts + obs_pts + fly_pts)
+
+    filtered, ground, obstacles = filter_cloud(
+        msg, np.eye(4), 0.35,
+        enable_ground_filter=True,
+        enable_outlier_filter=True,
+        return_layers=True,
+    )
+    # Extract xyz from packed outputs
+    def unpack_xyz(pc):
+        return [struct.unpack_from('<fff', pc.data, i * 16) for i in range(pc.width)]
+
+    f_xyz = unpack_xyz(filtered)
+    g_xyz = unpack_xyz(ground)
+    o_xyz = unpack_xyz(obstacles)
+
+    # All floor points detected in ground_cloud
+    assert len(g_xyz) == len(pts)
+    # Obstacle layer retains the full 36-point real obstacle and drops all 3 fly-points
+    assert len(o_xyz) == len(obs_pts)
+    # Filtered cloud keeps real obstacle + downhill clearing floor (< -0.005m), zero uphill floor >= -0.005m
+    uphill_floor_in_filtered = [p for p in f_xyz if p[2] >= -0.005 and abs(p[2] - (-0.05 + slope * p[0])) <= 0.035]
+    assert len(uphill_floor_in_filtered) == 0
+    for op in obs_pts:
+        assert any(math.isclose(p[0], op[0], abs_tol=1e-4) and math.isclose(p[2], op[2], abs_tol=1e-4) for p in f_xyz)
+    for fp in fly_pts:
+        assert not any(math.isclose(p[0], fp[0], abs_tol=1e-4) and math.isclose(p[2], fp[2], abs_tol=1e-4) for p in f_xyz)

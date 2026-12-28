@@ -206,10 +206,10 @@ local_costmap:
         voxel_size: 0.025   # 与 2.5cm 栅格对齐
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  # 仅保留当前最新帧，不叠旧帧
-        max_obstacle_height: 0.75    # 严格限制在机器人碰撞高度(约0.65m)+0.10m安全余量，避免高处横梁投影封死空心结构
-        mark_threshold: 0      #voxel height
+        max_obstacle_height: 0.75    # 严格限制在机器人碰撞高度(约0.65m)+0.10m安全余量
+        mark_threshold: 1      # 至少2个垂直体素(>=5cm)才标致死，抑制倾斜薄地面与孤立飞点
         update_footprint_enabled: true
-        combination_method: 1      #1=max, 0=override
+        combination_method: 1      # local无static_layer，保持1=max
         obstacle_range: 5.0    #meters
         origin_z: 0.0    # 配合 min_obstacle_height=0.02 完整捕捉低矮步兵底盘与凳腿
         publish_voxel_map: true    # 发布未膨胀原始三维障碍体素供 RViz 分层验证
@@ -228,13 +228,13 @@ local_costmap:
           raytrace_range: 9.0
 
           min_obstacle_height: 0.02    # 离地约 7cm 起全检（地面在 z=-0.05m），精准捕捉步兵轮子/装甲板/凳腿
-          max_obstacle_height: 0.75    # 仅保留机器人碰撞高度内结构，避免高处横梁/桌沿投影封堵
+          max_obstacle_height: 0.75    # 仅保留机器人碰撞高度内结构
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 1          # 提高点云识别灵敏度，保留细凳腿与障碍物边缘
+          voxel_min_points: 1          # 配合上游3D邻域去噪+mark_threshold=1：保留细凳腿/低矮边缘且零孤立飞点误标
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
@@ -297,9 +297,9 @@ global_costmap:
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
         max_obstacle_height: 0.75    #meters
-        mark_threshold: 0      #voxel height
+        mark_threshold: 1      # 至少2个垂直体素(>=6cm)才标致死，抑制倾斜薄地面与孤立飞点
         update_footprint_enabled: true
-        combination_method: 1      #1=max, 0=override
+        combination_method: 0      # 0=override：实测空闲射线可覆盖陈旧静态地图残留占用，未观测区保留静态墙体
         obstacle_range: 5.0    #meters
         origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
@@ -318,13 +318,13 @@ global_costmap:
           raytrace_range: 9.0
 
           min_obstacle_height: 0.02    #default 0, meters
-          max_obstacle_height: 0.75    # 避免高处横梁投影封堵空心结构
+          max_obstacle_height: 0.75    # 仅保留机器人碰撞高度内结构
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 1          #default 0, minimum points per voxel for voxel filter
+          voxel_min_points: 1          # 配合上游3D邻域去噪+mark_threshold=1：保留细凳腿/低矮边缘且零孤立飞点误标
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
