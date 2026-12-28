@@ -3,7 +3,7 @@
       main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
     <RecoveryNode name="NavigateRecovery"
-                  number_of_retries="10">
+                  number_of_retries="4">
       <PipelineSequence name="NavigateWithReplanning">
         <RateController hz="3.0">
           <RecoveryNode name="ComputePathToPose"
@@ -11,18 +11,24 @@
             <ComputePathToPose goal="{goal}"
                                path="{path}"
                                planner_id="GridBased"/>
-            <ClearEntireCostmap name="ClearGlobalCostmap-Context"
-                                service_name="global_costmap/clear_entirely_global_costmap"/>
+            <Sequence name="ClearGlobalWithPause">
+              <ClearEntireCostmap name="ClearGlobalCostmap-Context"
+                                  service_name="global_costmap/clear_entirely_global_costmap"/>
+              <Wait wait_duration="1"/>
+            </Sequence>
           </RecoveryNode>
         </RateController>
         <RecoveryNode name="FollowPath"
-                      number_of_retries="10">
+                      number_of_retries="2">
           <ReactiveFallback name="FollowPathWithStuckDetection">
             <FollowPath path="{path}"
                         controller_id="FollowPath"/>
           </ReactiveFallback>
-          <ClearEntireCostmap name="ClearLocalCostmap-Context"
-                              service_name="local_costmap/clear_entirely_local_costmap"/>
+          <Sequence name="ClearLocalWithPause">
+            <ClearEntireCostmap name="ClearLocalCostmap-Context"
+                                service_name="local_costmap/clear_entirely_local_costmap"/>
+            <Wait wait_duration="1"/>
+          </Sequence>
         </RecoveryNode>
       </PipelineSequence>
       <ReactiveFallback name="RecoveryFallback">
@@ -33,6 +39,7 @@
                                 service_name="local_costmap/clear_entirely_local_costmap"/>
             <ClearEntireCostmap name="ClearGlobalCostmap-Subtree"
                                 service_name="global_costmap/clear_entirely_global_costmap"/>
+            <Wait wait_duration="1"/>
           </Sequence>
           <BackUp backup_dist="0.25"
                   backup_speed="0.18"/>

@@ -148,3 +148,47 @@ def test_tilted_ground_and_isolated_outlier_filtering():
         assert any(math.isclose(p[0], op[0], abs_tol=1e-4) and math.isclose(p[2], op[2], abs_tol=1e-4) for p in f_xyz)
     for fp in fly_pts:
         assert not any(math.isclose(p[0], fp[0], abs_tol=1e-4) and math.isclose(p[2], fp[2], abs_tol=1e-4) for p in f_xyz)
+
+
+def test_3d_multiframe_self_filter_tracks_rotating_turret_and_preserves_near_obstacles():
+    from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
+
+    # Simulate big_yaw rotated +90 deg relative to base_link (sensor in big_yaw_link frame for simplicity)
+    yaw_rad = math.radians(90.0)
+    base_from_big_yaw = transform([0.0, 0.0, 0.0], [0.0, 0.0, math.sin(yaw_rad / 2), math.cos(yaw_rad / 2)])
+    big_yaw_from_sensor = np.eye(4)
+    base_from_sensor = base_from_big_yaw @ big_yaw_from_sensor
+
+    # Points in sensor (=big_yaw_link) coordinates:
+    # 1. Gun barrel protrusion at +0.42m along big_yaw +X, z=0.40m -> MUST be filtered as self
+    # 2. Rear chassis corner at base_link (-0.45, -0.10, 0.10) => in big_yaw (-0.10, +0.45, 0.10) -> MUST be filtered as self
+    # 3. Close external obstacle right beside turret at big_yaw (0.0, -0.45, 0.35) -> base_link (+0.45, 0.0, 0.35), outside all 3D boxes -> MUST BE KEPT!
+    # 4. Close external low obstacle in front of chassis at base_link (+0.52, 0.0, 0.12) => big_yaw (0.0, -0.52, 0.12) -> MUST BE KEPT!
+    pts = [
+        (0.42, 0.0, 0.40, 1),    # barrel (self in big_yaw_link)
+        (-0.10, 0.45, 0.10, 2),  # rear chassis corner (self in base_link)
+        (0.0, -0.45, 0.35, 3),   # close external obstacle beside turret (KEEP!)
+        (0.0, -0.52, 0.12, 4),   # close external low obstacle in front of chassis (KEEP!)
+    ]
+    msg = cloud(pts)
+    filtered, diag = filter_cloud(
+        msg, base_from_sensor, 0.36,
+        self_primitives=DEFAULT_SELF_FILTER_PRIMITIVES,
+        frame_transforms={'base_link': base_from_sensor, 'big_yaw_link': big_yaw_from_sensor, 'livox_frame': np.eye(4)},
+        return_diagnostics=True,
+    )
+    assert diag['stats']['raw_points'] == 4
+    assert diag['stats']['self_filtered_points'] == 2
+    assert diag['stats']['remaining_after_self_filter'] == 2
+    assert diag['stats']['residual_inside_nav_footprint'] == 0
+    assert filtered.width == 2
+    assert bytes(filtered.data) == bytes(msg.data)[32:64]
+
+
+def test_combine_radius_and_footprint_uses_union():
+    # Footprint is smaller (+/-0.2) than radius (0.4), point at (0.3, 0) must be filtered when union is enabled!
+    polygon = [[0.2, 0.2], [0.2, -0.2], [-0.2, -0.2], [-0.2, 0.2]]
+    msg = cloud([(0.3, 0.0, 0.2, 1), (0.5, 0.0, 0.2, 2)])
+    out = filter_cloud(msg, np.eye(4), 0.4, polygon, combine_radius_and_footprint=True)
+    assert out.width == 1
+    assert bytes(out.data) == bytes(msg.data)[16:32]
