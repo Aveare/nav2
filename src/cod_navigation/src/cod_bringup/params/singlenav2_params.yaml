@@ -143,17 +143,17 @@ controller_server:
       ObstaclesCritic: #开启提供额外的障碍物排斥力
         enabled: true
         cost_power: 1
-        repulsion_weight: 2.5 #排斥权重
-        critical_weight: 14.0 #近距离障碍物惩罚
+        repulsion_weight: 1.5 #配合紧凑膨胀降低宽域排斥，提升窄缝通行能力
+        critical_weight: 18.0 #紧贴碰撞边界的强保护权重
         consider_footprint: false #用圆形近似，omni机器人更高效
         collision_cost: 10000.0
-        collision_margin_distance: 0.10 #碰撞边界余量
+        collision_margin_distance: 0.04 #消除原0.10m重复叠加余量，保留4cm动态缓冲
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
         enabled: true
         cost_power: 1
-        cost_weight: 8.0 #适当降低，配合修正后的 inflation 梯度
+        cost_weight: 3.0 #降低外围梯度拖拽，允许平稳穿越窄通道中心
         critical_cost: 253.0 #关键修正！只有 inscribed/lethal 才触发碰撞惩罚，不再把整个膨胀区都当碰撞
         consider_footprint: false
         collision_cost: 1000000.0
@@ -189,16 +189,17 @@ local_costmap:
       width: 6
       height: 6
       resolution: 0.03
-      robot_radius: 0.36
-      # footprint omitted: circular robot_radius: 0.36
+      robot_radius: 0.32
+      footprint_padding: 0.0
+      # footprint omitted: circular robot_radius: 0.32 (60cm底盘真实内切0.30m + 2cm外框/装甲余量，消除原0.36m外接圆+padding双重膨胀)
       plugins: ["stvl_voxel_layer","inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 2.8 #关键修正！原0.3衰减太慢，整个膨胀区代价都极高，MPPI没有梯度可用。5.0让代价快速衰减，形成清晰的"远离障碍物"梯度
-        inflation_radius: 0.75 #加大膨胀半径，高速下需要更早看到障碍物
+        cost_scaling_factor: 18.0 #快速衰减外围代价，消除相邻障碍物高代价粘连，保留清晰窄缝通道
+        inflation_radius: 0.38 #紧贴0.32m真实碰撞半径外延6cm（覆盖0.28m/s制动2.6cm+定位误差），替代原0.75m过度膨胀
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
@@ -274,8 +275,9 @@ global_costmap:
       robot_base_frame: base_link
       rolling_window: false
       use_sim_time: False
-      robot_radius: 0.36
-      # footprint omitted: circular robot_radius: 0.36
+      robot_radius: 0.32
+      footprint_padding: 0.0
+      # footprint omitted: circular robot_radius: 0.32 (与local_costmap一致，消除重复安全余量)
       resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
@@ -285,8 +287,8 @@ global_costmap:
         enable: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 2.8 #与local_costmap一致
-        inflation_radius: 0.75
+        cost_scaling_factor: 16.0 #与local_costmap协调，显著减少全局规划外围粘连
+        inflation_radius: 0.40 #0.32m碰撞半径外延8cm，全局略宽于局部2cm用于平滑居中规划
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
@@ -447,7 +449,7 @@ behavior_server:
     min_rotational_vel: 0.1
     rotational_acc_lim: 0.5
     # params for pb_nav2_behaviors/BackUpFreeSpace
-    robot_radius: 0.36
+    robot_radius: 0.32
     max_radius: 3.5
     service_name: "global_costmap/get_costmap"
     free_threshold: 5
