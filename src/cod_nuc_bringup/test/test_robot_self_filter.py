@@ -142,9 +142,8 @@ def test_tilted_ground_and_isolated_outlier_filtering():
     assert len(g_xyz) == len(pts)
     # Obstacle layer retains the full 36-point real obstacle and drops all 3 fly-points
     assert len(o_xyz) == len(obs_pts)
-    # Filtered cloud keeps real obstacle + downhill clearing floor (< -0.005m), zero uphill floor >= -0.005m
-    uphill_floor_in_filtered = [p for p in f_xyz if p[2] >= -0.005 and abs(p[2] - (-0.05 + slope * p[0])) <= 0.035]
-    assert len(uphill_floor_in_filtered) == 0
+    # Filtered cloud drops ALL ground-plane points (immune to odom Z/tilt drift) and all fly-points, keeping real obstacle
+    assert len(f_xyz) == len(obs_pts)
     for op in obs_pts:
         assert any(math.isclose(p[0], op[0], abs_tol=1e-4) and math.isclose(p[2], op[2], abs_tol=1e-4) for p in f_xyz)
     for fp in fly_pts:

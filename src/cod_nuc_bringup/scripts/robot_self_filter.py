@@ -160,9 +160,10 @@ def _pack_cloud(template, records, mask):
 def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  enable_ground_filter=False, ground_distance_threshold=0.035,
                  ground_max_tilt_deg=8.0, ground_min_inliers=120,
-                 ground_clearing_max_z=-0.005,
+                 ground_clearing_max_z=-10.0,
                  enable_outlier_filter=False, outlier_cell_size=0.05,
-                 outlier_min_neighbors=3, return_layers=False):
+                 outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
+                 return_layers=False):
     matrix = np.asarray(base_from_sensor, dtype=float)
     if not math.isfinite(radius) or radius < 0:
         raise ValueError('radius must be finite and nonnegative')
@@ -242,9 +243,13 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             obstacle_mask.ravel()[flat_keep[at_or_below_ground]] = False
 
     if enable_outlier_filter and np.any(obstacle_mask):
-        # Only denoise obstacle-band returns (z >= ground_clearing_max_z) so low clearing rays stay intact.
+        # Denoise obstacle-band returns within navigation range/height to keep latency <5 ms.
         base_flat = base.reshape(-1, 3)
-        obs_candidates = obstacle_mask.ravel() & (base_flat[:, 2] >= ground_clearing_max_z)
+        r_xy_sq = base_flat[:, 0] ** 2 + base_flat[:, 1] ** 2
+        obs_candidates = (obstacle_mask.ravel()
+                          & (base_flat[:, 2] >= ground_clearing_max_z)
+                          & (base_flat[:, 2] <= outlier_max_z)
+                          & (r_xy_sq <= outlier_max_range ** 2))
         obs_indices = np.flatnonzero(obs_candidates)
         if len(obs_indices):
             inlier = voxel_neighborhood_inliers(
@@ -276,11 +281,13 @@ class RobotSelfFilter(Node):
         self.ground_max_tilt_deg = float(self.declare_parameter('ground_max_tilt_deg', 8.0).value)
         self.ground_min_inliers = int(self.declare_parameter('ground_min_inliers', 120).value)
         self.ground_clearing_max_z = float(
-            self.declare_parameter('ground_clearing_max_z', -0.005).value)
+            self.declare_parameter('ground_clearing_max_z', -10.0).value)
         self.enable_outlier_filter = bool(
             self.declare_parameter('enable_outlier_filter', True).value)
         self.outlier_cell_size = float(self.declare_parameter('outlier_cell_size', 0.05).value)
         self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 3).value)
+        self.outlier_max_z = float(self.declare_parameter('outlier_max_z', 1.2).value)
+        self.outlier_max_range = float(self.declare_parameter('outlier_max_range', 10.0).value)
         if not math.isfinite(self.radius) or self.radius < 0:
             raise ValueError('radius must be finite and nonnegative')
         if not math.isfinite(self.max_age) or self.max_age <= 0:
@@ -327,6 +334,8 @@ class RobotSelfFilter(Node):
                     enable_outlier_filter=self.enable_outlier_filter,
                     outlier_cell_size=self.outlier_cell_size,
                     outlier_min_neighbors=self.outlier_min_neighbors,
+                    outlier_max_z=self.outlier_max_z,
+                    outlier_max_range=self.outlier_max_range,
                     return_layers=want_debug,
                 )
                 if want_debug:

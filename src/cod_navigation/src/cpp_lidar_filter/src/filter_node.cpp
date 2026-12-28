@@ -44,7 +44,7 @@ public:
     this->declare_parameter("ground_distance_threshold", 0.035);
     this->declare_parameter("ground_max_tilt_deg", 8.0);
     this->declare_parameter("ground_min_inliers", 120);
-    this->declare_parameter("ground_clearing_max_z", -0.005);
+    this->declare_parameter("ground_clearing_max_z", -10.0);
     // 孤立飞点/反光噪点滤波 (RadiusOutlierRemoval)
     this->declare_parameter("enable_radius_outlier_filter", true);
     this->declare_parameter("outlier_radius", 0.08);
