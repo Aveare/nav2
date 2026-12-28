@@ -53,7 +53,7 @@ private:
     double max_z = this->get_parameter("max_z").as_double();
 
     visualization_msgs::msg::Marker marker;
-    marker.header.frame_id = "base_link";
+    marker.header.frame_id = last_cloud_frame_;
     marker.header.stamp = this->now();
     marker.ns = "vehicle_body";
     marker.id = 0;
@@ -80,6 +80,9 @@ private:
   }
   void cloud_callback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
   {
+    if (!msg->header.frame_id.empty()) {
+      last_cloud_frame_ = msg->header.frame_id;
+    }
     pcl::PCLPointCloud2::Ptr cloud_in(new pcl::PCLPointCloud2);
     pcl_conversions::toPCL(*msg, *cloud_in);
 
@@ -123,6 +126,7 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr marker_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
+  std::string last_cloud_frame_{"livox_frame"};
 };
 
 int main(int argc, char ** argv)

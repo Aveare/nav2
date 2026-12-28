@@ -51,7 +51,7 @@ class HardwareLaunchTest(unittest.TestCase):
                     else:
                         self.assertEqual(params['range_min'], 0.0)
                         self.assertAlmostEqual(params['min_height'], 0.02)
-                        self.assertAlmostEqual(params['max_height'], 1.20)
+                        self.assertAlmostEqual(params['max_height'], 0.75)
             for action in actions:
                 if isinstance(action, IncludeLaunchDescription):
                     args = dict(action.launch_arguments)

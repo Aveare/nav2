@@ -202,18 +202,18 @@ local_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 2.5     #seconds if linear, e^n if exponential
+        voxel_decay: 0.8     # 0.8s 快速清除移动拖影，同时保持 8 帧防细凳腿闪烁
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.03   #meters
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
-        max_obstacle_height: 2.0    #meters
+        max_obstacle_height: 0.75    # 严格限制在哨兵实际碰撞高度(约0.65m)+0.10m安全余量，避免高处横梁/桌沿投影封死下方空旷空间
         mark_threshold: 0      #voxel height
         update_footprint_enabled: true
         combination_method: 1      #1=max, 0=override
         obstacle_range: 5.0    #meters
         origin_z: 0.0    #meters
-        publish_voxel_map: false   # default off
+        publish_voxel_map: true    # 发布未膨胀原始三维障碍体素供 RViz 分层验证
         transform_tolerance: 0.3    # seconds
         mapping_mode: false  # default off, saves map not for navigation
         map_save_duration: 60.0     #default 60s, how often to autosave
@@ -229,7 +229,7 @@ local_costmap:
           raytrace_range: 9.0
 
           min_obstacle_height: 0.02     #default 0, meters
-          max_obstacle_height: 1.5     #defaule 3, meters
+          max_obstacle_height: 0.75     # 仅投影机器人碰撞高度内障碍物，避免高处横梁封堵空心框架
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans
@@ -290,12 +290,12 @@ global_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 2.5     #seconds if linear, e^n if exponential
+        voxel_decay: 0.8     # 0.8s 避免运动拖影和历史残留
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.04   #meters
+        voxel_size: 0.03   #meters
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
-        max_obstacle_height: 2.0    #meters
+        max_obstacle_height: 0.75    # 仅保留机器人实际碰撞高度内障碍物
         mark_threshold: 0      #voxel height
         update_footprint_enabled: true
         combination_method: 1      #1=max, 0=override
@@ -317,7 +317,7 @@ global_costmap:
           raytrace_range: 9.0
 
           min_obstacle_height: 0.02     #default 0, meters
-          max_obstacle_height: 1.5     #defaule 3, meters
+          max_obstacle_height: 0.75     # 避免高处横梁投影封死空心结构
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans

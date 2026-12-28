@@ -76,7 +76,7 @@ def generate_launch_description():
                     'target_frame': 'base_link',
                     'transform_tolerance': 0.3,
                     'min_height': 0.02,
-                    'max_height': 1.20,
+                    'max_height': 0.75,
                     'angle_min': -3.1416,  # -M_PI/2
                     'angle_max': 3.1416,  # M_PI/2
                     'angle_increment': 0.00436,  # 0.25 deg 高角分辨率
