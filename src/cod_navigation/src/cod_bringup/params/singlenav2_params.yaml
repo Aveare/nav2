@@ -143,11 +143,11 @@ controller_server:
       ObstaclesCritic: #开启提供额外的障碍物排斥力
         enabled: true
         cost_power: 1
-        repulsion_weight: 1.5 #排斥权重
-        critical_weight: 20.0 #近距离障碍物惩罚
+        repulsion_weight: 1.0 #排斥权重
+        critical_weight: 8.0 #近距离障碍物惩罚
         consider_footprint: false #用圆形近似，omni机器人更高效
         collision_cost: 10000.0
-        collision_margin_distance: 0.10 #碰撞边界余量
+        collision_margin_distance: 0.08 #碰撞边界余量
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
@@ -163,7 +163,7 @@ controller_server:
       PathFollowCritic: #必须开启，这是防止乱跑的核心
         enabled: true
         cost_power: 1
-        cost_weight: 15.0
+        cost_weight: 22.0
         offset_from_furthest: 5 #关注路径前方更远的点
         threshold_to_consider: 1.0 #放大关闭距离，让GoalCritic在近目标区域主导，防止画弧
 
@@ -197,8 +197,8 @@ local_costmap:
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0 #关键修正！原0.3衰减太慢，整个膨胀区代价都极高，MPPI没有梯度可用。5.0让代价快速衰减，形成清晰的"远离障碍物"梯度
-        inflation_radius: 0.55 #加大膨胀半径，高速下需要更早看到障碍物
+        cost_scaling_factor: 6.0 #关键修正！原0.3衰减太慢，整个膨胀区代价都极高，MPPI没有梯度可用。5.0让代价快速衰减，形成清晰的"远离障碍物"梯度
+        inflation_radius: 0.42 #加大膨胀半径，高速下需要更早看到障碍物
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
@@ -285,8 +285,8 @@ global_costmap:
         enable: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0 #与local_costmap一致
-        inflation_radius: 0.55
+        cost_scaling_factor: 6.0 #与local_costmap一致
+        inflation_radius: 0.42
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
