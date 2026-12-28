@@ -6,6 +6,7 @@ Separates three geometric concepts:
   2. Self-filter 3D geometry (multi-height boxes/cylinders across base_link, big_yaw_link, livox_frame)
   3. Inflation radius (Nav2 cost gradient, configured in Nav2 params)
 """
+import array
 import ast
 from collections import deque
 from copy import deepcopy
@@ -273,9 +274,46 @@ def _pack_cloud(template, records, mask):
     output.is_bigendian = template.is_bigendian
     output.point_step = template.point_step
     output.row_step = output.width * template.point_step
-    output.data = records[mask].tobytes() if output.width else b''
+    raw = records[mask].tobytes() if output.width else b''
+    if hasattr(output, '_data'):
+        output._data = array.array('B', raw)
+    else:
+        output.data = raw
     output.is_dense = True
     return output
+
+
+def _extract_point_timestamps_ns(msg):
+    """Return per-point timestamps in nanoseconds if a scalar FLOAT64/UINT64 timestamp field exists."""
+    fields = {f.name: f for f in msg.fields}
+    tf = fields.get('timestamp')
+    if tf is None or tf.count != 1 or tf.offset < 0 or tf.offset + 8 > msg.point_step:
+        return None
+    # ROS2 PointField: FLOAT64=8, UINT64 not standard but guard datatype==8 (Livox Mid-360S)
+    if tf.datatype != 8:
+        return None
+    dt = '>f8' if msg.is_bigendian else '<f8'
+    arr = np.ndarray(
+        (msg.height, msg.width), dtype=dt,
+        buffer=msg.data, offset=tf.offset, strides=(msg.row_step, msg.point_step),
+    )
+    vals = arr.reshape(-1)
+    if not np.isfinite(vals).all():
+        return None
+    span_ns = float(vals.max() - vals.min())
+    if span_ns < 1e7 or span_ns > 5e8:  # only slice when scan spans 10ms..500ms
+        return None
+    return vals
+
+
+def transform_points_sliced(xyz_flat, base_matrices_with_masks, fallback_matrix):
+    """Transform sensor XYZ into base_link using per-time-slice transforms."""
+    if not base_matrices_with_masks:
+        return xyz_flat @ fallback_matrix[:3, :3].T + fallback_matrix[:3, 3]
+    out = np.empty_like(xyz_flat, dtype=np.float64)
+    for mat, sl_mask in base_matrices_with_masks:
+        out[sl_mask] = xyz_flat[sl_mask] @ mat[:3, :3].T + mat[:3, 3]
+    return out
 
 
 def _point_in_polygon_2d(x, y, polygon):
@@ -297,6 +335,7 @@ def _point_in_polygon_2d(x, y, polygon):
 
 def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  self_primitives=None, frame_transforms=None,
+                 base_time_slices=None,
                  combine_radius_and_footprint=False,
                  nav_footprint_radius=0.36,
                  enable_ground_filter=False, ground_distance_threshold=0.035,
@@ -304,7 +343,7 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  ground_clearing_max_z=-10.0,
                  enable_outlier_filter=False, outlier_cell_size=0.05,
                  outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
-                 return_layers=False, return_diagnostics=False):
+                 return_layers=False, return_diagnostics=False, pack_clouds=None):
     """Filter robot self-returns, tilted floor leaks, and isolated outliers.
 
     When `self_primitives` is provided, 3D multi-frame primitives define the self-filter model
@@ -335,6 +374,8 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
         'outlier_removed_points': 0,
         'final_output_points': 0,
         'residual_inside_nav_footprint': 0,
+        'nearest_obstacle_dist_m': None,
+        'nearest_obstacle_base_xyz': None,
     }
     if not msg.width or not msg.height:
         if return_diagnostics:
@@ -343,6 +384,7 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                 'env_cloud': deepcopy(empty),
                 'ground_cloud': deepcopy(empty),
                 'obstacle_cloud': deepcopy(empty),
+                'remaining_self_cloud': deepcopy(empty),
                 'stats': empty_stats,
             }
         if return_layers:
@@ -362,7 +404,13 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             (msg.height, msg.width), dtype='>f4' if msg.is_bigendian else '<f4',
             buffer=msg.data, offset=field.offset, strides=(msg.row_step, msg.point_step)))
     xyz = np.stack(axes, axis=-1).astype(np.float64)
-    base = xyz @ matrix[:3, :3].T + matrix[:3, 3]
+    xyz_flat = xyz.reshape(-1, 3)
+    if base_time_slices:
+        base_flat_in = transform_points_sliced(xyz_flat, base_time_slices, matrix)
+        base = base_flat_in.reshape(xyz.shape)
+    else:
+        base = xyz @ matrix[:3, :3].T + matrix[:3, 3]
+        base_flat_in = base.reshape(-1, 3)
     finite = np.isfinite(base).all(axis=-1)
 
     if primitives:
@@ -370,7 +418,14 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
         tf_map.setdefault('base_link', matrix)
         if msg.header.frame_id:
             tf_map.setdefault(msg.header.frame_id, np.eye(4, dtype=np.float64))
-        is_self_flat = evaluate_self_primitives(xyz.reshape(-1, 3), tf_map, primitives)
+        # Evaluate base_link primitives using time-sliced base_flat_in; other frames via tf_map
+        is_self_flat = np.zeros(len(xyz_flat), dtype=bool)
+        base_prims = [p for p in primitives if p['frame'] == 'base_link']
+        other_prims = [p for p in primitives if p['frame'] != 'base_link']
+        if base_prims:
+            is_self_flat |= evaluate_self_primitives(base_flat_in, {'base_link': np.eye(4)}, base_prims)
+        if other_prims:
+            is_self_flat |= evaluate_self_primitives(xyz_flat, tf_map, other_prims)
         is_self = is_self_flat.reshape(finite.shape)
         if combine_radius_and_footprint:
             if polygon.size:
@@ -447,6 +502,16 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             & (base_flat[:, 2] >= 0.02)
             & (base_flat[:, 2] <= 0.75)
         )
+        obs_in_nav_h = kept_flat & (base_flat[:, 2] >= 0.02) & (base_flat[:, 2] <= 0.75)
+        if np.any(obs_in_nav_h):
+            obs_pts = base_flat[obs_in_nav_h]
+            dists = np.hypot(obs_pts[:, 0], obs_pts[:, 1])
+            min_i = int(np.argmin(dists))
+            nearest_dist = round(float(dists[min_i]), 3)
+            nearest_xyz = [round(float(v), 3) for v in obs_pts[min_i]]
+        else:
+            nearest_dist = None
+            nearest_xyz = None
         stats = {
             'raw_points': int(np.count_nonzero(finite)),
             'self_filtered_points': int(np.count_nonzero(self_mask)),
@@ -455,14 +520,24 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             'outlier_removed_points': outlier_removed,
             'final_output_points': int(np.count_nonzero(keep)),
             'residual_inside_nav_footprint': int(np.count_nonzero(residual_mask)),
+            'nearest_obstacle_dist_m': nearest_dist,
+            'nearest_obstacle_base_xyz': nearest_xyz,
         }
-        return filtered_msg, {
-            'self_cloud': _pack_cloud(msg, records, self_mask),
-            'env_cloud': _pack_cloud(msg, records, env_mask),
-            'ground_cloud': _pack_cloud(msg, records, ground_mask),
-            'obstacle_cloud': _pack_cloud(msg, records, obstacle_mask),
-            'stats': stats,
+        want_set = set(pack_clouds) if pack_clouds is not None else {
+            'self_cloud', 'env_cloud', 'ground_cloud', 'obstacle_cloud', 'remaining_self_cloud'
         }
+        diag = {'stats': stats}
+        if 'self_cloud' in want_set:
+            diag['self_cloud'] = _pack_cloud(msg, records, self_mask)
+        if 'env_cloud' in want_set:
+            diag['env_cloud'] = _pack_cloud(msg, records, env_mask)
+        if 'ground_cloud' in want_set:
+            diag['ground_cloud'] = _pack_cloud(msg, records, ground_mask)
+        if 'obstacle_cloud' in want_set:
+            diag['obstacle_cloud'] = _pack_cloud(msg, records, obstacle_mask)
+        if 'remaining_self_cloud' in want_set:
+            diag['remaining_self_cloud'] = _pack_cloud(msg, records, residual_mask.reshape(keep.shape))
+        return filtered_msg, diag
     if return_layers:
         return (
             filtered_msg,
@@ -544,6 +619,8 @@ class RobotSelfFilter(Node):
         self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 3).value)
         self.outlier_max_z = float(self.declare_parameter('outlier_max_z', 1.2).value)
         self.outlier_max_range = float(self.declare_parameter('outlier_max_range', 10.0).value)
+        self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)
+        self.time_slice_count = max(1, int(self.declare_parameter('time_slice_count', 4).value))
 
         if not math.isfinite(self.radius) or self.radius < 0:
             raise ValueError('radius must be finite and nonnegative')
@@ -564,7 +641,9 @@ class RobotSelfFilter(Node):
         self.obstacle_pub = self.create_publisher(PointCloud2, '/livox/obstacle_cloud', 5)
         # Dedicated self-filter diagnostic topics
         self.debug_self_pub = self.create_publisher(PointCloud2, '/debug/self_points', 5)
+        self.debug_rem_self_pub = self.create_publisher(PointCloud2, '/debug/remaining_self_points', 5)
         self.debug_env_pub = self.create_publisher(PointCloud2, '/debug/filtered_points', 5)
+        self.debug_ground_pub = self.create_publisher(PointCloud2, '/debug/ground_points', 5)
         self.debug_obs_pub = self.create_publisher(PointCloud2, '/debug/obstacle_points', 5)
         self.debug_geom_pub = self.create_publisher(MarkerArray, '/debug/self_filter_geometry', 5)
         self.debug_stats_pub = self.create_publisher(String, '/debug/self_filter_stats', 5)
@@ -620,12 +699,46 @@ class RobotSelfFilter(Node):
 
             self.pending.popleft()
             t0 = time.perf_counter()
+            base_time_slices = None
+            slices_used = 1
+            if self.enable_time_slice_tf and self.time_slice_count > 1:
+                pts_ts = _extract_point_timestamps_ns(msg)
+                if pts_ts is not None:
+                    t_min = float(pts_ts.min())
+                    t_max = float(pts_ts.max())
+                    edges = np.linspace(t_min, t_max, self.time_slice_count + 1)
+                    built_slices = []
+                    for i in range(self.time_slice_count):
+                        if i < self.time_slice_count - 1:
+                            sl_mask = (pts_ts >= edges[i]) & (pts_ts < edges[i + 1])
+                        else:
+                            sl_mask = (pts_ts >= edges[i]) & (pts_ts <= edges[i + 1])
+                        if not np.any(sl_mask):
+                            continue
+                        mid_ns = int(0.5 * (edges[i] + edges[i + 1]))
+                        try:
+                            sl_mat = self._lookup_matrix('base_link', msg.header.frame_id, Time(nanoseconds=mid_ns))
+                        except TransformException:
+                            sl_mat = base_mat
+                        built_slices.append((sl_mat, sl_mask))
+                    if len(built_slices) > 1:
+                        base_time_slices = built_slices
+                        slices_used = len(built_slices)
+
+            pack_clouds = set()
+            if self.ground_pub.get_subscription_count() > 0 or self.debug_ground_pub.get_subscription_count() > 0:
+                pack_clouds.add('ground_cloud')
+            if self.obstacle_pub.get_subscription_count() > 0 or self.debug_obs_pub.get_subscription_count() > 0:
+                pack_clouds.add('obstacle_cloud')
+            if self.debug_self_pub.get_subscription_count() > 0:
+                pack_clouds.add('self_cloud')
+            if self.debug_rem_self_pub.get_subscription_count() > 0:
+                pack_clouds.add('remaining_self_cloud')
+            if self.debug_env_pub.get_subscription_count() > 0:
+                pack_clouds.add('env_cloud')
+
             want_diag = (
-                self.ground_pub.get_subscription_count() > 0
-                or self.obstacle_pub.get_subscription_count() > 0
-                or self.debug_self_pub.get_subscription_count() > 0
-                or self.debug_env_pub.get_subscription_count() > 0
-                or self.debug_obs_pub.get_subscription_count() > 0
+                bool(pack_clouds)
                 or self.debug_stats_pub.get_subscription_count() > 0
                 or (time.monotonic() - self.last_stats_log_time >= 5.0)
             )
@@ -634,6 +747,7 @@ class RobotSelfFilter(Node):
                     msg, base_mat, self.radius, self.footprint,
                     self_primitives=self.self_primitives,
                     frame_transforms=frame_transforms,
+                    base_time_slices=base_time_slices,
                     combine_radius_and_footprint=self.combine_radius_and_footprint,
                     nav_footprint_radius=self.nav_footprint_radius,
                     enable_ground_filter=self.enable_ground_filter,
@@ -647,24 +761,34 @@ class RobotSelfFilter(Node):
                     outlier_max_z=self.outlier_max_z,
                     outlier_max_range=self.outlier_max_range,
                     return_diagnostics=want_diag,
+                    pack_clouds=pack_clouds,
                 )
                 proc_ms = (time.perf_counter() - t0) * 1000.0
                 if want_diag:
                     filtered_msg, diag = result
                     self.publisher.publish(filtered_msg)
-                    if self.ground_pub.get_subscription_count() > 0:
-                        self.ground_pub.publish(diag['ground_cloud'])
-                    if self.obstacle_pub.get_subscription_count() > 0:
-                        self.obstacle_pub.publish(diag['obstacle_cloud'])
-                    if self.debug_self_pub.get_subscription_count() > 0:
+                    if 'ground_cloud' in diag:
+                        if self.ground_pub.get_subscription_count() > 0:
+                            self.ground_pub.publish(diag['ground_cloud'])
+                        if self.debug_ground_pub.get_subscription_count() > 0:
+                            self.debug_ground_pub.publish(diag['ground_cloud'])
+                    if 'obstacle_cloud' in diag:
+                        if self.obstacle_pub.get_subscription_count() > 0:
+                            self.obstacle_pub.publish(diag['obstacle_cloud'])
+                        if self.debug_obs_pub.get_subscription_count() > 0:
+                            self.debug_obs_pub.publish(diag['obstacle_cloud'])
+                    if 'self_cloud' in diag and self.debug_self_pub.get_subscription_count() > 0:
                         self.debug_self_pub.publish(diag['self_cloud'])
-                    if self.debug_env_pub.get_subscription_count() > 0:
+                    if 'remaining_self_cloud' in diag and self.debug_rem_self_pub.get_subscription_count() > 0:
+                        self.debug_rem_self_pub.publish(diag['remaining_self_cloud'])
+                    if 'env_cloud' in diag and self.debug_env_pub.get_subscription_count() > 0:
                         self.debug_env_pub.publish(diag['env_cloud'])
-                    if self.debug_obs_pub.get_subscription_count() > 0:
-                        self.debug_obs_pub.publish(diag['obstacle_cloud'])
+                    e2e_ms = (self.get_clock().now() - stamp).nanoseconds / 1e6
                     stats = diag['stats']
                     stats['tf_lookup_failures'] = self.tf_failure_count
                     stats['processing_latency_ms'] = round(proc_ms, 2)
+                    stats['end_to_end_latency_ms'] = round(e2e_ms, 2)
+                    stats['time_slices_used'] = slices_used
                     if self.debug_stats_pub.get_subscription_count() > 0:
                         smsg = String()
                         smsg.data = json.dumps(stats)
@@ -680,8 +804,9 @@ class RobotSelfFilter(Node):
                             f'outliers={stats["outlier_removed_points"]}, '
                             f'out={stats["final_output_points"]}, '
                             f'residual_in_nav={stats["residual_inside_nav_footprint"]}, '
-                            f'tf_fail={self.tf_failure_count}, '
-                            f'latency={proc_ms:.1f}ms'
+                            f'nearest_obs={stats["nearest_obstacle_dist_m"]}m, '
+                            f'slices={slices_used}, tf_fail={self.tf_failure_count}, '
+                            f'proc={proc_ms:.1f}ms, e2e={e2e_ms:.1f}ms'
                         )
                 else:
                     self.publisher.publish(result)

@@ -107,6 +107,28 @@ Visualization Manager:
         Value: /debug/obstacle_points
       Use Fixed Frame: true
       Value: false
+    - Alpha: 1.0
+      Autocompute Intensity Bounds: true
+      Channel Name: intensity
+      Class: rviz_default_plugins/PointCloud2
+      Color: 255; 0; 255
+      Color Transformer: FlatColor
+      Decay Time: 0
+      Enabled: true
+      Name: D5_RemainingSelfPoints_Magenta
+      Position Transformer: XYZ
+      Selectable: false
+      Size (Pixels): 6
+      Size (m): 0.04
+      Style: Flat Squares
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /debug/remaining_self_points
+      Use Fixed Frame: true
+      Value: true
     - Alpha: 0.6
       Autocompute Intensity Bounds: true
       Channel Name: intensity

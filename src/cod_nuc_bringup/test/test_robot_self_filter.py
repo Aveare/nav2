@@ -192,3 +192,26 @@ def test_combine_radius_and_footprint_uses_union():
     out = filter_cloud(msg, np.eye(4), 0.4, polygon, combine_radius_and_footprint=True)
     assert out.width == 1
     assert bytes(out.data) == bytes(msg.data)[16:32]
+
+
+def test_time_sliced_base_tf_compensates_intra_scan_yaw():
+    from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
+    # Slice 0 at yaw=0 deg: point (-0.45, 0.0, 0.10) is inside chassis_lower_box [-0.48, 0.38] -> filtered!
+    # Slice 1 at yaw=90 deg: point (0.0, 0.45, 0.10) rotates to base (-0.45, 0.0, 0.10) -> ALSO filtered!
+    # Slice 1 at yaw=90 deg: point (0.0, -0.55, 0.10) rotates to base (+0.55, 0.0, 0.10) -> KEPT!
+    yaw90 = math.radians(90.0)
+    m0 = np.eye(4)
+    m1 = transform([0.0, 0.0, 0.0], [0.0, 0.0, math.sin(yaw90 / 2), math.cos(yaw90 / 2)])
+    msg = cloud([(-0.45, 0.0, 0.10, 1), (0.0, 0.45, 0.10, 2), (0.0, -0.55, 0.10, 3)])
+    slices = [(m0, np.array([True, False, False])), (m1, np.array([False, True, True]))]
+    out, diag = filter_cloud(
+        msg, m0, 0.36,
+        self_primitives=DEFAULT_SELF_FILTER_PRIMITIVES,
+        frame_transforms={'base_link': m0, 'big_yaw_link': np.eye(4), 'livox_frame': np.eye(4)},
+        base_time_slices=slices,
+        return_diagnostics=True,
+    )
+    assert out.width == 1
+    assert diag['stats']['self_filtered_points'] == 2
+    assert diag['stats']['residual_inside_nav_footprint'] == 0
+    assert diag['stats']['nearest_obstacle_dist_m'] == 0.55
