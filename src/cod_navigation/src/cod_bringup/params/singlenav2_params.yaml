@@ -143,17 +143,17 @@ controller_server:
       ObstaclesCritic: #开启提供额外的障碍物排斥力
         enabled: true
         cost_power: 1
-        repulsion_weight: 1.5 #排斥权重
+        repulsion_weight: 2.5 #排斥权重
         critical_weight: 14.0 #近距离障碍物惩罚
         consider_footprint: false #用圆形近似，omni机器人更高效
         collision_cost: 10000.0
-        collision_margin_distance: 0.10 #碰撞边界余量
+        collision_margin_distance: 0.15 #碰撞边界余量
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
         enabled: true
         cost_power: 1
-        cost_weight: 5.0 #适当降低，配合修正后的 inflation 梯度
+        cost_weight: 8.0 #适当降低，配合修正后的 inflation 梯度
         critical_cost: 253.0 #关键修正！只有 inscribed/lethal 才触发碰撞惩罚，不再把整个膨胀区都当碰撞
         consider_footprint: false
         collision_cost: 1000000.0
@@ -189,20 +189,20 @@ local_costmap:
       width: 6
       height: 6
       resolution: 0.05
-      robot_radius: 0.32
-      # footprint omitted: circular robot_radius: 0.32
+      robot_radius: 0.38
+      # footprint omitted: circular robot_radius: 0.38
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.5 #关键修正！原0.3衰减太慢，整个膨胀区代价都极高，MPPI没有梯度可用。5.0让代价快速衰减，形成清晰的"远离障碍物"梯度
-        inflation_radius: 0.52 #加大膨胀半径，高速下需要更早看到障碍物
+        cost_scaling_factor: 2.5 #关键修正！原0.3衰减太慢，整个膨胀区代价都极高，MPPI没有梯度可用。5.0让代价快速衰减，形成清晰的"远离障碍物"梯度
+        inflation_radius: 0.85 #加大膨胀半径，高速下需要更早看到障碍物
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.5     #seconds if linear, e^n if exponential
+        voxel_decay: 0.8     #seconds if linear, e^n if exponential
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.05   #meters
         track_unknown_space: true   #default space is unknown
@@ -235,7 +235,7 @@ local_costmap:
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 3          #default 0, minimum points per voxel for voxel filter
+          voxel_min_points: 4          #default 0, minimum points per voxel for voxel filter
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
@@ -256,7 +256,7 @@ local_costmap:
           #expected_update_rate: 15.0    #相机掉线时及时告警
           clear_after_reading: true    #高频输入及时清除缓冲
           filter: "voxel"              #降采样减少处理量
-          voxel_min_points: 3
+          voxel_min_points: 4
           vertical_fov_angle: 1.01     #D435i垂直FOV 58° ≈ 1.01 rad
           vertical_fov_offset: 0.0
           horizontal_fov_angle: 1.52   #D435i水平FOV 87° ≈ 1.52 rad
@@ -274,8 +274,8 @@ global_costmap:
       robot_base_frame: base_link
       rolling_window: false
       use_sim_time: False
-      robot_radius: 0.32
-      # footprint omitted: circular robot_radius: 0.32
+      robot_radius: 0.38
+      # footprint omitted: circular robot_radius: 0.38
       resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
@@ -285,12 +285,12 @@ global_costmap:
         enable: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.5 #与local_costmap一致
-        inflation_radius: 0.52
+        cost_scaling_factor: 2.5 #与local_costmap一致
+        inflation_radius: 0.85
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.5     #seconds if linear, e^n if exponential
+        voxel_decay: 0.8     #seconds if linear, e^n if exponential
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.05   #meters
         track_unknown_space: true   #default space is unknown
@@ -323,7 +323,7 @@ global_costmap:
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 3          #default 0, minimum points per voxel for voxel filter
+          voxel_min_points: 4          #default 0, minimum points per voxel for voxel filter
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
@@ -344,7 +344,7 @@ global_costmap:
           #expected_update_rate: 15.0    #相机掉线时及时告警
           clear_after_reading: true
           filter: "voxel"
-          voxel_min_points: 3
+          voxel_min_points: 4
           vertical_fov_angle: 1.01     #D435i垂直FOV 58° ≈ 1.01 rad
           vertical_fov_offset: 0.0
           horizontal_fov_angle: 1.52   #D435i水平FOV 87° ≈ 1.52 rad
@@ -381,7 +381,7 @@ planner_server:
       max_iterations: 1000000             # 搜索的最大总迭代次数（如果无法到达），设置为-1以禁用
       max_on_approach_iterations: 1000    # 一旦在容差范围内，尝试到达目标的最大迭代次数
       max_planning_time: 4.5              # 规划、平滑和上采样的最大时间（秒）。将根据规划后的剩余时间缩放最大平滑和上采样时间。
-      cost_travel_multiplier: 4.0         # For 2D: 应用于搜索的代价乘数，以避开高代价区域。较大的值将更精确地放置在通道的中心（如果存在非“FREE”代价势场），但计算时间稍长。为了优化速度，1.0是合理的值。合理的折衷值是2.0。0.0的值有效地禁用避开障碍物的功能，像一个简单的二进制搜索A*。
+      cost_travel_multiplier: 6.0         # For 2D: 应用于搜索的代价乘数，以避开高代价区域。较大的值将更精确地放置在通道的中心（如果存在非“FREE”代价势场），但计算时间稍长。为了优化速度，1.0是合理的值。合理的折衷值是2.0。0.0的值有效地禁用避开障碍物的功能，像一个简单的二进制搜索A*。
       motion_model_for_search: "DUBIN"    # For Hybrid Dubin, Redds-Shepp
       angle_quantization_bins: 72         # For Hybrid nodes: 搜索的角度桶数，对于2D节点必须为1（无角度搜索）
       analytic_expansion_ratio: 3.5       # For Hybrid/Lattice nodes: 在搜索过程中尝试解析扩展的比例，用于最终接近。
@@ -399,8 +399,8 @@ planner_server:
       smooth_path: True                   # For Lattice/Hybrid nodes: 是否平滑路径，对于2D节点始终为 true。
       smoother:
         max_iterations: 10000
-        w_smooth: 0.4
-        w_data: 0.1
+        w_smooth: 0.25
+        w_data: 0.35
         tolerance: 1.0e-10
         do_refinement: true
 
@@ -447,7 +447,7 @@ behavior_server:
     min_rotational_vel: 0.1
     rotational_acc_lim: 0.5
     # params for pb_nav2_behaviors/BackUpFreeSpace
-    robot_radius: 0.32
+    robot_radius: 0.38
     max_radius: 3.5
     service_name: "global_costmap/get_costmap"
     free_threshold: 5
