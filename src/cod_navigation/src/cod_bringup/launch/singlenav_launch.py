@@ -57,7 +57,7 @@ def generate_launch_description():
                     'min_y': -0.35, 'max_y': 0.35,
                     'min_z': -0.10, 'max_z': 0.44,
                     'negative': True,   # 挖掉车身
-                    'leaf_size': 0.05   # 降采样
+                    'leaf_size': 0.02   # 高密度点云保留细节
                 }]
             ),
             Node(

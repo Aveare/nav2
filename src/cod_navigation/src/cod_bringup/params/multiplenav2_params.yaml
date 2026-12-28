@@ -182,8 +182,8 @@ controller_server:
 local_costmap:
   local_costmap:
     ros__parameters:
-      update_frequency: 10.0
-      publish_frequency: 5.0
+      update_frequency: 15.0
+      publish_frequency: 10.0
       global_frame: odom
       robot_base_frame: base_link
       use_sim_time: False
@@ -201,17 +201,17 @@ local_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.10     # 10Hz 及时清零旧体素，避免旋转时双帧重影
+        voxel_decay: 2.0     # 稳定记忆障碍物，避免细凳腿/步兵边沿单帧闪烁消失
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.025   # 与 2.5cm 栅格对齐
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  # 仅保留当前最新帧，不叠旧帧
-        max_obstacle_height: 0.70    # 收紧到车体包络高度
+        max_obstacle_height: 1.5    # 覆盖低矮障碍物至行人高度
         mark_threshold: 0      #voxel height
         update_footprint_enabled: true
         combination_method: 1      #1=max, 0=override
-        obstacle_range: 3.0    #meters
-        origin_z: 0.15    # 过滤近地杂波
+        obstacle_range: 5.0    #meters
+        origin_z: 0.0    # 配合 min_obstacle_height=0.02 完整捕捉低矮步兵底盘与凳腿
         publish_voxel_map: false   # default off
         transform_tolerance: 0.3    # seconds
         mapping_mode: false  # default off, saves map not for navigation
@@ -227,14 +227,14 @@ local_costmap:
           obstacle_range: 8.0
           raytrace_range: 9.0
 
-          min_obstacle_height: 0.15    # 避开地面斜坡/低矮杂波
-          max_obstacle_height: 0.70    # 避开桌沿等高处悬挑投影
+          min_obstacle_height: 0.02    # 离地约 7cm 起全检（地面在 z=-0.05m），精准捕捉步兵轮子/装甲板/凳腿
+          max_obstacle_height: 1.5     # 覆盖完整障碍物高度
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 2          # 过滤孤立单点飞点噪声
+          voxel_min_points: 1          # 提高点云识别灵敏度，保留细凳腿与障碍物边缘
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
@@ -291,19 +291,19 @@ global_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.12     # 缩短全球层残影窗口，减少旋转时与静态地图错位叠加
+        voxel_decay: 2.0     # 稳定保留动态障碍物，防止盲区瞬间漏检
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.05   #meters
+        voxel_size: 0.04   #meters
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
-        max_obstacle_height: 0.70    #meters
+        max_obstacle_height: 1.5    #meters
         mark_threshold: 0      #voxel height
         update_footprint_enabled: true
         combination_method: 1      #1=max, 0=override
-        obstacle_range: 3.0    #meters
-        origin_z: 0.15    #meters
+        obstacle_range: 5.0    #meters
+        origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
-        transform_tolerance: 0.25    # seconds
+        transform_tolerance: 0.3    # seconds
         mapping_mode: false  # default off, saves map not for navigation
         map_save_duration: 60.0     #default 60s, how often to autosave
         observation_sources: livox_source realsense_source
@@ -317,14 +317,14 @@ global_costmap:
           obstacle_range: 8.0
           raytrace_range: 9.0
 
-          min_obstacle_height: 0.15    #default 0, meters
-          max_obstacle_height: 0.70    #defaule 3, meters
+          min_obstacle_height: 0.02    #default 0, meters
+          max_obstacle_height: 1.5     #defaule 3, meters
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 2          #default 0, minimum points per voxel for voxel filter
+          voxel_min_points: 1          #default 0, minimum points per voxel for voxel filter
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0

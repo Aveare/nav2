@@ -180,38 +180,38 @@ controller_server:
 local_costmap:
   local_costmap:
     ros__parameters:
-      update_frequency: 10.0
-      publish_frequency: 5.0
+      update_frequency: 15.0
+      publish_frequency: 10.0
       global_frame: odom
       robot_base_frame: base_link
       use_sim_time: False
       rolling_window: true
       width: 6
       height: 6
-      resolution: 0.05
-      robot_radius: 0.40
-      # footprint omitted: circular robot_radius: 0.40
-      plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
+      resolution: 0.03
+      robot_radius: 0.36
+      # footprint omitted: circular robot_radius: 0.36
+      plugins: ["stvl_voxel_layer","inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 2.8 #关键修正！原0.3衰减太慢，整个膨胀区代价都极高，MPPI没有梯度可用。5.0让代价快速衰减，形成清晰的"远离障碍物"梯度
-        inflation_radius: 0.85 #加大膨胀半径，高速下需要更早看到障碍物
+        inflation_radius: 0.75 #加大膨胀半径，高速下需要更早看到障碍物
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 1.8     #seconds if linear, e^n if exponential
+        voxel_decay: 2.5     #seconds if linear, e^n if exponential
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.05   #meters
+        voxel_size: 0.03   #meters
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
         max_obstacle_height: 2.0    #meters
         mark_threshold: 0      #voxel height
         update_footprint_enabled: true
         combination_method: 1      #1=max, 0=override
-        obstacle_range: 3.0    #meters
+        obstacle_range: 5.0    #meters
         origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
         transform_tolerance: 0.3    # seconds
@@ -229,13 +229,13 @@ local_costmap:
           raytrace_range: 9.0
 
           min_obstacle_height: 0.02     #default 0, meters
-          max_obstacle_height: 1.0     #defaule 3, meters
+          max_obstacle_height: 1.5     #defaule 3, meters
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 2          #default 0, minimum points per voxel for voxel filter
+          voxel_min_points: 1          #default 0, minimum points per voxel for voxel filter
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
@@ -256,26 +256,26 @@ local_costmap:
           #expected_update_rate: 15.0    #相机掉线时及时告警
           clear_after_reading: true    #高频输入及时清除缓冲
           filter: "voxel"              #降采样减少处理量
-          voxel_min_points: 2
+          voxel_min_points: 1
           vertical_fov_angle: 1.01     #D435i垂直FOV 58° ≈ 1.01 rad
           vertical_fov_offset: 0.0
           horizontal_fov_angle: 1.52   #D435i水平FOV 87° ≈ 1.52 rad
           decay_acceleration: 1.
           model_type: 0                #depth camera
-      always_send_full_costmap: False
+      always_send_full_costmap: True
 
 
 global_costmap:
   global_costmap:
     ros__parameters:
-      update_frequency: 5.0
-      publish_frequency: 2.0
+      update_frequency: 8.0
+      publish_frequency: 5.0
       global_frame: map
       robot_base_frame: base_link
       rolling_window: false
       use_sim_time: False
-      robot_radius: 0.40
-      # footprint omitted: circular robot_radius: 0.40
+      robot_radius: 0.36
+      # footprint omitted: circular robot_radius: 0.36
       resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
@@ -286,20 +286,20 @@ global_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 2.8 #与local_costmap一致
-        inflation_radius: 0.85
+        inflation_radius: 0.75
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 1.8     #seconds if linear, e^n if exponential
+        voxel_decay: 2.5     #seconds if linear, e^n if exponential
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.05   #meters
+        voxel_size: 0.04   #meters
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
         max_obstacle_height: 2.0    #meters
         mark_threshold: 0      #voxel height
         update_footprint_enabled: true
         combination_method: 1      #1=max, 0=override
-        obstacle_range: 3.0    #meters
+        obstacle_range: 5.0    #meters
         origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
         transform_tolerance: 0.3    # seconds
@@ -317,13 +317,13 @@ global_costmap:
           raytrace_range: 9.0
 
           min_obstacle_height: 0.02     #default 0, meters
-          max_obstacle_height: 1.0     #defaule 3, meters
+          max_obstacle_height: 1.5     #defaule 3, meters
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 2          #default 0, minimum points per voxel for voxel filter
+          voxel_min_points: 1          #default 0, minimum points per voxel for voxel filter
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
@@ -344,7 +344,7 @@ global_costmap:
           #expected_update_rate: 15.0    #相机掉线时及时告警
           clear_after_reading: true
           filter: "voxel"
-          voxel_min_points: 2
+          voxel_min_points: 1
           vertical_fov_angle: 1.01     #D435i垂直FOV 58° ≈ 1.01 rad
           vertical_fov_offset: 0.0
           horizontal_fov_angle: 1.52   #D435i水平FOV 87° ≈ 1.52 rad
@@ -447,7 +447,7 @@ behavior_server:
     min_rotational_vel: 0.1
     rotational_acc_lim: 0.5
     # params for pb_nav2_behaviors/BackUpFreeSpace
-    robot_radius: 0.40
+    robot_radius: 0.36
     max_radius: 3.5
     service_name: "global_costmap/get_costmap"
     free_threshold: 5
