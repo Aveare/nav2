@@ -53,9 +53,9 @@ def generate_launch_description():
                 parameters=[{
                     'input_topic': '/livox/lidar',
                     'output_topic': '/livox/lidar_filtered',
-                    'min_x': -0.34, 'max_x': 0.34,
-                    'min_y': -0.34, 'max_y': 0.34,
-                    'min_z': -0.20, 'max_z': 0.45,
+                    'min_x': -0.26, 'max_x': 0.20,
+                    'min_y': -0.22, 'max_y': 0.22,
+                    'min_z': -0.05, 'max_z': 0.24,
                     'negative': True,   # 挖掉车身
                     'leaf_size': 0.05   # 降采样
                 }]
