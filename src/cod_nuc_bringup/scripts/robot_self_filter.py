@@ -43,10 +43,10 @@ DEFAULT_SELF_FILTER_PRIMITIVES = [
         'name': 'turret_column_cyl',
         'frame': 'big_yaw_link',
         'type': 'cylinder',
-        'center': [-0.05, 0.0],
-        'radius': 0.34,
+        'center': [0.0, 0.0],
+        'radius': 0.36,
         'min_z': 0.20,
-        'max_z': 0.62,
+        'max_z': 0.72,
     },
     {
         'name': 'gimbal_barrel_box',
@@ -265,9 +265,13 @@ def voxel_neighborhood_inliers(points_xyz, *, cell_size=0.05, min_neighbors=3):
 
 
 def _pack_cloud(template, records, mask):
-    output = deepcopy(template)
+    output = PointCloud2()
+    output.header = template.header
     output.height = 1
     output.width = int(np.count_nonzero(mask))
+    output.fields = template.fields
+    output.is_bigendian = template.is_bigendian
+    output.point_step = template.point_step
     output.row_step = output.width * template.point_step
     output.data = records[mask].tobytes() if output.width else b''
     output.is_dense = True
@@ -576,8 +580,10 @@ class RobotSelfFilter(Node):
 
     def publish_geometry_markers(self):
         if self.debug_geom_pub.get_subscription_count() > 0 and self.self_primitives:
+            # Stamp (0,0) lets RViz always render geometry at latest TF without extrapolation warnings.
+            zero_stamp = Time(seconds=0).to_msg()
             self.debug_geom_pub.publish(
-                build_self_filter_markers(self.self_primitives, self.get_clock().now().to_msg())
+                build_self_filter_markers(self.self_primitives, zero_stamp)
             )
 
     def _lookup_matrix(self, target_frame, source_frame, stamp):
