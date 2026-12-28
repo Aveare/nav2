@@ -63,10 +63,10 @@ bt_navigator:
       - nav2_is_battery_charging_condition_bt_node
 controller_server:
   ros__parameters:
-    publish_critics_stats: True
+    publish_critics_stats: False
     use_sim_time: False
     odom_topic: /Odometry
-    controller_frequency: 50.0
+    controller_frequency: 20.0
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.001
     min_theta_velocity_threshold: 0.001
@@ -86,37 +86,37 @@ controller_server:
     FollowPath:
       plugin: "goal_approach_controller::GoalApproachController"
       inner_plugin: "nav2_mppi_controller::MPPIController"
-      approach_distance: 0.8 # 低速首测：提前减速，预留延迟与滑移距离
-      approach_velocity: 0.15
+      approach_distance: 0.35 # 低速首测：提前减速，预留延迟与滑移距离
+      approach_velocity: 0.28
       direct_approach_distance: 0.0 # 禁用绕过 MPPI 避障的直接驱动分支
       direct_approach_kp: 1.0 # 直接驱动禁用时不生效
-      time_steps: 80 # 80 * 0.02 = 1.6 s 预测时域
-      model_dt: 0.02 # 与 50 Hz 控制周期一致
-      batch_size: 1500 #控制器的采样数。
+      time_steps: 36 # 80 * 0.02 = 1.6 s 预测时域
+      model_dt: 0.05 # 与 50 Hz 控制周期一致
+      batch_size: 600 #控制器的采样数。
 
-      vx_std: 0.15
-      vy_std: 0.15
-      wz_std: 0.15
+      vx_std: 0.20
+      vy_std: 0.20
+      wz_std: 0.25
 
-      vx_max: 0.35 # 每轴限速；对角线合速度最多约 0.50 m/s
-      vy_max: 0.35
-      wz_max: 0.5
+      vx_max: 0.34 # 每轴限速；对角线合速度最多约 0.50 m/s
+      vy_max: 0.34
+      wz_max: 0.48
 
-      vx_min: -0.35
-      vy_min: -0.35
-      wz_min: -0.5
+      vx_min: -0.34
+      vy_min: -0.34
+      wz_min: -0.48
 
-      ax_max: 0.35 # 首测保守加速，待抓地力实测后调整
-      ay_max: 0.35
-      az_max: 0.5
+      ax_max: 0.8 # 首测保守加速，待抓地力实测后调整
+      ay_max: 0.8
+      az_max: 0.8
 
-      ax_min: -0.5 # 不假定实机具备 3.5 m/s^2 制动能力
-      ay_min: -0.5
-      az_min: -0.5
+      ax_min: -1.0 # 不假定实机具备 3.5 m/s^2 制动能力
+      ay_min: -1.0
+      az_min: -0.8
 
       iteration_count: 1
       prune_distance: 1.7 #高速下提前剪枝已通过的路径点
-      transform_tolerance: 0.1
+      transform_tolerance: 0.3
       temperature: 0.25 #大幅降低：让 MPPI 更果断选最优轨迹，不在次优之间摇摆
       gamma: 0.015 #稍微提高正则化，减少激进抖动
       motion_model: "Omni" #控制器的运动模型。
@@ -147,7 +147,7 @@ controller_server:
         critical_weight: 20.0 #近距离障碍物惩罚
         consider_footprint: false #用圆形近似，omni机器人更高效
         collision_cost: 10000.0
-        collision_margin_distance: 0.2 #碰撞边界余量
+        collision_margin_distance: 0.10 #碰撞边界余量
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
@@ -155,7 +155,7 @@ controller_server:
         cost_power: 1
         cost_weight: 3.8 #适当降低，配合修正后的 inflation 梯度
         critical_cost: 253.0 #关键修正！只有 inscribed/lethal 才触发碰撞惩罚，不再把整个膨胀区都当碰撞
-        consider_footprint: true
+        consider_footprint: false
         collision_cost: 1000000.0
         near_goal_distance: 0.5
         trajectory_point_step: 2
@@ -180,24 +180,24 @@ controller_server:
 local_costmap:
   local_costmap:
     ros__parameters:
-      update_frequency: 20.0
-      publish_frequency: 20.0
+      update_frequency: 10.0
+      publish_frequency: 5.0
       global_frame: odom
       robot_base_frame: base_link
       use_sim_time: False
       rolling_window: true
-      width: 10 
-      height: 10
+      width: 6
+      height: 6
       resolution: 0.05
-      robot_radius: 0.1
-      footprint: "[ [0.1, 0.1], [0.1, -0.1], [-0.1, -0.1], [-0.1, 0.1] ]"
+      robot_radius: 0.28
+      # footprint omitted: circular robot_radius: 0.28
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 5.0 #关键修正！原0.3衰减太慢，整个膨胀区代价都极高，MPPI没有梯度可用。5.0让代价快速衰减，形成清晰的"远离障碍物"梯度
+        cost_scaling_factor: 4.0 #关键修正！原0.3衰减太慢，整个膨胀区代价都极高，MPPI没有梯度可用。5.0让代价快速衰减，形成清晰的"远离障碍物"梯度
         inflation_radius: 0.55 #加大膨胀半径，高速下需要更早看到障碍物
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
@@ -214,10 +214,10 @@ local_costmap:
         obstacle_range: 3.0    #meters
         origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
-        transform_tolerance: 0.2    # seconds
+        transform_tolerance: 0.3    # seconds
         mapping_mode: false  # default off, saves map not for navigation
         map_save_duration: 60.0     #default 60s, how often to autosave
-        observation_sources: livox_source realsense_source
+        observation_sources: livox_source
         livox_source:
           data_type: PointCloud2
           topic:  /livox/lidar_filtered
@@ -228,7 +228,7 @@ local_costmap:
           obstacle_range: 8.0
           raytrace_range: 9.0
 
-          min_obstacle_height: 0.15     #default 0, meters
+          min_obstacle_height: 0.10     #default 0, meters
           max_obstacle_height: 1.0     #defaule 3, meters
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
@@ -268,17 +268,15 @@ local_costmap:
 global_costmap:
   global_costmap:
     ros__parameters:
-      width: 25
-      height: 25
-      update_frequency: 20.0
-      publish_frequency: 20.0
+      update_frequency: 5.0
+      publish_frequency: 2.0
       global_frame: map
       robot_base_frame: base_link
-      rolling_window: true
+      rolling_window: false
       use_sim_time: False
-      robot_radius: 0.1
-      footprint: "[ [0.1, 0.1], [0.1, -0.1], [-0.1, -0.1], [-0.1, 0.1] ]"
-      resolution: 0.04
+      robot_radius: 0.28
+      # footprint omitted: circular robot_radius: 0.28
+      resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
       static_layer:
@@ -287,8 +285,8 @@ global_costmap:
         enable: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 5.0 #与local_costmap一致
-        inflation_radius: 0.75
+        cost_scaling_factor: 4.0 #与local_costmap一致
+        inflation_radius: 0.55
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
@@ -304,10 +302,10 @@ global_costmap:
         obstacle_range: 3.0    #meters
         origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
-        transform_tolerance: 0.2    # seconds
+        transform_tolerance: 0.3    # seconds
         mapping_mode: false  # default off, saves map not for navigation
         map_save_duration: 60.0     #default 60s, how often to autosave
-        observation_sources: livox_source realsense_source
+        observation_sources: livox_source
         livox_source:
           data_type: PointCloud2
           topic:  /livox/lidar_filtered
@@ -318,7 +316,7 @@ global_costmap:
           obstacle_range: 8.0
           raytrace_range: 9.0
 
-          min_obstacle_height: 0.15     #default 0, meters
+          min_obstacle_height: 0.10     #default 0, meters
           max_obstacle_height: 1.0     #defaule 3, meters
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
@@ -411,7 +409,7 @@ smoother_server:
     costmap_topic: global_costmap/costmap_raw
     footprint_topic: global_costmap/published_footprint
     robot_base_frame: base_link
-    transform_tolerance: 0.1
+    transform_tolerance: 0.3
     smoother_plugins: ["savitzky_golay_smoother"]
     savitzky_golay_smoother:
       plugin: "nav2_smoother::SavitzkyGolaySmoother"
@@ -443,13 +441,13 @@ behavior_server:
     local_frame: odom
     global_frame: map
     robot_base_frame: base_link
-    transform_tolerance: 0.1
+    transform_tolerance: 0.3
     simulate_ahead_time: 2.0
-    max_rotational_vel: 0.5
+    max_rotational_vel: 0.45
     min_rotational_vel: 0.1
     rotational_acc_lim: 0.5
     # params for pb_nav2_behaviors/BackUpFreeSpace
-    robot_radius: 0.1
+    robot_radius: 0.28
     max_radius: 3.5
     service_name: "global_costmap/get_costmap"
     free_threshold: 5
@@ -475,11 +473,11 @@ velocity_smoother:
     smoothing_frequency: 30.0
     scale_velocities: True # 饱和时保持平移/旋转比例
     feedback: "OPEN_LOOP"
-    max_velocity: [0.35, 0.35, 0.5]
-    min_velocity: [-0.35, -0.35, -0.5]
+    max_velocity: [0.34, 0.34, 0.48]
+    min_velocity: [-0.34, -0.34, -0.48]
     deadband_velocity: [0.0, 0.0, 0.0] # 避免低速接近时被死区截断
     velocity_timeout: 0.2 # 上游停更后开始减速；不是底盘硬件急停
-    max_accel: [0.35, 0.35, 0.5]
-    max_decel: [-0.5, -0.5, -0.5]
+    max_accel: [0.8, 0.8, 0.8]
+    max_decel: [-1.0, -1.0, -1.0]
     odom_topic: "/Odometry"
     odom_duration: 0.1

@@ -111,7 +111,7 @@ class ChassisOdometry(Node):
             tf.transform.rotation = output.pose.pose.orientation
             self.broadcaster.sendTransform(tf)
             self.odom_pub.publish(output)
-        if self.cloud is not None and self.geometry.odom_from_world is not None:
+        if self.cloud is not None and self.geometry.odom_from_world is not None and self.cloud_pub.get_subscription_count() > 0:
             msg, self.cloud = self.cloud, None
             age = (self.get_clock().now()-Time.from_msg(msg.header.stamp)).nanoseconds*1e-9
             if msg.header.frame_id != 'lio_world' or not 0 <= age <= self.max_age:
