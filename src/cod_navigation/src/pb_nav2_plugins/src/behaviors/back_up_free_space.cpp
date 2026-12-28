@@ -78,18 +78,32 @@ nav2_behaviors::Status BackUpFreeSpace::onRun(
     return nav2_behaviors::Status::FAILED;
   }
 
-  // get current pose
+  // Evaluate costmap in its own frame, then convert direction to robot base_link frame.
+  const std::string costmap_frame =
+    costmap.header.frame_id.empty() ? global_frame_ : costmap.header.frame_id;
+  geometry_msgs::msg::PoseStamped costmap_pose_stamped;
+  if (!nav2_util::getCurrentPose(
+        costmap_pose_stamped, *tf_, costmap_frame, robot_base_frame_, transform_tolerance_)) {
+    RCLCPP_ERROR(logger_, "Robot pose in costmap frame (%s) is not available.", costmap_frame.c_str());
+    return nav2_behaviors::Status::FAILED;
+  }
+
   geometry_msgs::msg::Pose2D pose;
-  pose.x = initial_pose_.pose.position.x;
-  pose.y = initial_pose_.pose.position.y;
-  pose.theta = tf2::getYaw(initial_pose_.pose.orientation);
+  pose.x = costmap_pose_stamped.pose.position.x;
+  pose.y = costmap_pose_stamped.pose.position.y;
+  pose.theta = tf2::getYaw(costmap_pose_stamped.pose.orientation);
 
-  // Find the best direction to back up
+  // Find the best direction to move toward free space in costmap_frame
   float best_angle = findBestDirection(costmap, pose, -M_PI, M_PI, max_radius_, M_PI / 32.0);
+  double rel_angle = static_cast<double>(best_angle) - pose.theta;
+  double speed = std::abs(static_cast<double>(command->speed));
+  if (speed < 1e-4) {
+    speed = 0.1;
+  }
 
-  // Calculate move command
-  twist_x_ = std::cos(best_angle) * command->speed;
-  twist_y_ = std::sin(best_angle) * command->speed;
+  // Calculate move command in base_link frame toward free space
+  twist_x_ = std::cos(rel_angle) * speed;
+  twist_y_ = std::sin(rel_angle) * speed;
   command_x_ = command->target.x;
   command_time_allowance_ = command->time_allowance;
 
@@ -161,68 +175,97 @@ float BackUpFreeSpace::findBestDirection(
   const nav2_msgs::msg::Costmap & costmap, geometry_msgs::msg::Pose2D pose, float start_angle,
   float end_angle, float radius, float angle_increment)
 {
-  float best_angle = start_angle;
+  const float resolution = std::max(0.01f, costmap.metadata.resolution);
+  const float origin_x = costmap.metadata.origin.position.x;
+  const float origin_y = costmap.metadata.origin.position.y;
+  const int size_x = static_cast<int>(costmap.metadata.size_x);
+  const int size_y = static_cast<int>(costmap.metadata.size_y);
 
-  float first_safe_angle = -1.0f;
-  float last_unsafe_angle = -1.0f;
+  struct RaySample {
+    float angle;
+    bool safe_full;
+    float clear_dist;
+    double mean_cost;
+  };
+  std::vector<RaySample> rays;
+  for (float angle = start_angle; angle < end_angle - 1e-4f; angle += angle_increment) {
+    bool safe_full = true;
+    float clear_dist = 0.0f;
+    double cost_sum = 0.0;
+    int samples = 0;
 
-  float final_safe_angle = 0.0f;
-  float final_unsafe_angle = 0.0f;
-
-  float resolution = costmap.metadata.resolution;
-  float origin_x = costmap.metadata.origin.position.x;
-  float origin_y = costmap.metadata.origin.position.y;
-  int size_x = costmap.metadata.size_x;
-  int size_y = costmap.metadata.size_y;
-
-  float map_min_x = origin_x;
-  float map_max_x = origin_x + (size_x * resolution);
-  float map_min_y = origin_y;
-  float map_max_y = origin_y + (size_y * resolution);
-
-  for (float angle = start_angle; angle <= end_angle; angle += angle_increment) {
-    bool is_safe = true;
-
-    for (float r = 0; r <= radius; r += resolution) {
-      float x = pose.x + r * std::cos(angle);
-      float y = pose.y + r * std::sin(angle);
-
-      if (x >= map_min_x && x <= map_max_x && y >= map_min_y && y <= map_max_y) {
-        int i = static_cast<int>((x - origin_x) / resolution);
-        int j = static_cast<int>((y - origin_y) / resolution);
-
-        if (i >= 0 && i < size_x && j >= 0 && j < size_y) {
-          if (costmap.data[i + j * size_x] >= 253) {
-            is_safe = false;
-            break;
-          }
-        } else {
-          is_safe = false;
-          break;
-        }
-      } else {
-        is_safe = false;
+    // Start outside immediate center so inscribed contact does not reject every ray.
+    for (float r = resolution; r <= radius; r += resolution) {
+      const float x = pose.x + r * std::cos(angle);
+      const float y = pose.y + r * std::sin(angle);
+      const int i = static_cast<int>((x - origin_x) / resolution);
+      const int j = static_cast<int>((y - origin_y) / resolution);
+      if (i < 0 || i >= size_x || j < 0 || j >= size_y) {
+        safe_full = false;
         break;
       }
+      const uint8_t c = costmap.data[i + j * size_x];
+      if (c >= 254) {
+        safe_full = false;
+        break;
+      }
+      if (c >= 253 && r > 0.20f) {
+        safe_full = false;
+        break;
+      }
+      clear_dist = r;
+      cost_sum += static_cast<double>(c);
+      ++samples;
     }
-    if (is_safe && first_safe_angle == -1.0f) {
-      first_safe_angle = angle;
-    }
+    const double mean_cost = samples > 0 ? cost_sum / samples : 255.0;
+    rays.push_back({angle, safe_full, clear_dist, mean_cost});
+  }
 
-    if (!is_safe && first_safe_angle != -1.0f && last_unsafe_angle == -1.0f) {
-      last_unsafe_angle = angle;
-    }
+  float best_angle = static_cast<float>(pose.theta + M_PI);
+  float final_safe_angle = best_angle;
+  float final_unsafe_angle = best_angle;
 
-    if (
-      last_unsafe_angle - first_safe_angle > final_unsafe_angle - final_safe_angle &&
-      first_safe_angle != -1.0f && last_unsafe_angle != -1.0f) {
-      final_safe_angle = first_safe_angle;
-      final_unsafe_angle = last_unsafe_angle;
-      first_safe_angle = -1.0f;
-      last_unsafe_angle = -1.0f;
+  // Find widest contiguous safe sector (handling wrap-around across +/-pi).
+  const int n = static_cast<int>(rays.size());
+  int best_len = 0;
+  int best_start = -1;
+  if (n > 0) {
+    int cur_start = -1;
+    int cur_len = 0;
+    for (int k = 0; k < 2 * n; ++k) {
+      const int idx = k % n;
+      if (rays[idx].safe_full && cur_len < n) {
+        if (cur_start < 0) cur_start = k;
+        ++cur_len;
+        if (cur_len > best_len) {
+          best_len = cur_len;
+          best_start = cur_start;
+        }
+      } else {
+        cur_start = -1;
+        cur_len = 0;
+      }
     }
   }
-  best_angle = (final_safe_angle + final_unsafe_angle) / 2.0f;
+
+  if (best_len > 0 && best_start >= 0) {
+    const int mid_idx = (best_start + best_len / 2) % n;
+    final_safe_angle = rays[best_start % n].angle;
+    final_unsafe_angle = rays[(best_start + best_len - 1) % n].angle;
+    best_angle = rays[mid_idx].angle;
+  } else if (!rays.empty()) {
+    // Fallback: pick ray with maximum obstacle-free distance (tie-break by lowest cost).
+    const RaySample * best_ray = &rays[0];
+    for (const auto & r : rays) {
+      if (r.clear_dist > best_ray->clear_dist + 0.05f ||
+          (std::abs(r.clear_dist - best_ray->clear_dist) <= 0.05f && r.mean_cost < best_ray->mean_cost)) {
+        best_ray = &r;
+      }
+    }
+    best_angle = best_ray->angle;
+    final_safe_angle = best_angle;
+    final_unsafe_angle = best_angle;
+  }
 
   if (visualize_) {
     visualize(pose, radius, final_safe_angle, final_unsafe_angle);

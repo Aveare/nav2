@@ -52,9 +52,9 @@ def setup(context):
              name='pointcloud_to_laserscan', output='screen',
              remappings=[('cloud_in', '/livox/lidar_filtered'), ('scan', '/scan')], parameters=[{
                  'target_frame': 'base_link', 'transform_tolerance': 0.2,
-                 'min_height': 0.1, 'max_height': 1.0, 'scan_time': 0.1,
+                 'min_height': 0.15, 'max_height': 0.70, 'scan_time': 0.1,
                  'angle_min': -3.141592653589793, 'angle_max': 3.141592653589793,
-                 'angle_increment': 0.008726646259972, 'range_min': 0.0,
+                 'angle_increment': 0.004363323129986, 'range_min': 0.0,
                  'range_max': 20.0, 'use_inf': True, 'use_sim_time': False}]),
     ]
     if enabled('start_lidar'):
