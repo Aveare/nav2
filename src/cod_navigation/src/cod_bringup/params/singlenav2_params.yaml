@@ -147,7 +147,7 @@ controller_server:
         critical_weight: 14.0 #近距离障碍物惩罚
         consider_footprint: false #用圆形近似，omni机器人更高效
         collision_cost: 10000.0
-        collision_margin_distance: 0.15 #碰撞边界余量
+        collision_margin_distance: 0.06 #碰撞边界余量
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
