@@ -143,18 +143,18 @@ controller_server:
       ObstaclesCritic: #开启提供额外的障碍物排斥力
         enabled: true
         cost_power: 1
-        repulsion_weight: 1.2 #适度排斥力：过障碍物平稳绕行不骤降速度
-        critical_weight: 14.0 #紧贴碰撞边界保护权重，防止轮子擦碰且不误刹死
-        consider_footprint: true #启用真实67x67cm方形轮组轮廓碰撞检测（覆盖四角轮子）
+        repulsion_weight: 3.0 #增强主动绕障排斥力，提前拉开与障碍物的安全横向距离
+        critical_weight: 25.0 #强力护住650x650mm实车四角轮组，绝不贴脸擦边
+        consider_footprint: true #启用真实650x650mm+5.5cm余量方形轮廓碰撞检测
         collision_cost: 10000.0
-        collision_margin_distance: 0.025 #2.5cm精准避障缓冲
+        collision_margin_distance: 0.08 #8cm提前避让缓冲，完整覆盖135ms感知延迟与底盘惯性滑移
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
         enabled: true
         cost_power: 1
-        cost_weight: 2.0 #平滑引导轨迹居中，避免近障过度减速
-        critical_cost: 254.0 #关键修复！consider_footprint=true时只能用254(LETHAL)，用253会把内切半径与轮角双重叠加成81cm导致近障报错刹停
+        cost_weight: 5.0 #强化通道居中与平滑绕障势场，不再贴障抄近道
+        critical_cost: 254.0 #保持254(LETHAL)，绝不复发双重膨胀急停
         consider_footprint: true #启用真实方形轮廓代价值评估
         collision_cost: 1000000.0
         near_goal_distance: 0.5
@@ -189,17 +189,17 @@ local_costmap:
       width: 3
       height: 3
       resolution: 0.005
-      footprint: "[ [0.335, 0.335], [0.335, -0.335], [-0.335, -0.335], [-0.335, 0.335] ]"
-      footprint_padding: 0.0
-      # 实车650x650mm+20mm安全余量=670x670mm真实方形轮廓(内切0.335m, 四角外接0.474m)：5mm局部代价地图+MPPI真方形检测
+      footprint: "[ [0.325, 0.325], [0.325, -0.325], [-0.325, -0.325], [-0.325, 0.325] ]"
+      footprint_padding: 0.055
+      # 实车650x650mm精确轮廓 + 5.5cm/侧运动延迟防擦余量(=760x760mm安全包络)：彻底杜绝旋转甩角擦碰障碍物
       plugins: ["stvl_voxel_layer","inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 18.0 #紧凑清晰的代价衰减，窄缝精准穿行不误减速
-        inflation_radius: 0.42 #紧贴真实轮廓的精准近障缓冲
+        cost_scaling_factor: 8.0 #柔和远距势场梯度，让MPPI提前丝滑绕开而不是贴脸急转
+        inflation_radius: 0.55 #覆盖760x760mm外接圆及提前避让缓冲，丝滑绕障不擦边
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
@@ -275,9 +275,9 @@ global_costmap:
       robot_base_frame: base_link
       rolling_window: false
       use_sim_time: False
-      robot_radius: 0.48
+      robot_radius: 0.52
       footprint_padding: 0.0
-      # 全局SmacPlanner2D按单点避障：必须用0.48m外接轮角包络(650x650mm方形对角半径459.6mm+20mm余量)，杜绝任何朝向切角碰撞
+      # 全局SmacPlanner2D按单点避障：0.52m=650x650mm轮角外接460mm+60mm运动安全余量，全局路线彻底远离障碍不切角
       resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
@@ -288,7 +288,7 @@ global_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 6.0 #柔和势场梯度，主动把全局路线推至通道中心
-        inflation_radius: 0.65 #在0.48m外接圆外再留17cm居中引导梯度
+        inflation_radius: 0.72 #在0.52m外接安全圆外再留20cm居中引导梯度
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
@@ -449,7 +449,7 @@ behavior_server:
     min_rotational_vel: 0.1
     rotational_acc_lim: 0.5
     # params for pb_nav2_behaviors/BackUpFreeSpace
-    robot_radius: 0.48
+    robot_radius: 0.52
     max_radius: 3.5
     service_name: "global_costmap/get_costmap"
     free_threshold: 5
