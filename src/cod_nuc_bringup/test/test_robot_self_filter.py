@@ -345,3 +345,25 @@ def test_livox_tag_and_near_halo_ghost_rejection_preserves_dense_near_obstacle()
     assert diag['stats']['tag_removed_points'] == 3
     assert out.width == 12
     assert diag['stats']['nearest_obstacle_dist_m'] >= 0.51
+
+
+def test_obstacle_cloud_max_z_caps_ceiling_while_preserving_mm_precision():
+    # Obstacle at (1.234, -0.567, 0.321) stays millimeter-exact; ceiling at z=1.80m is capped out of obstacle_cloud
+    # while filtered_msg keeps full height for STVL clearing rays.
+    msg = cloud([
+        (1.234, -0.567, 0.321, 10),
+        (1.234, -0.567, 1.800, 20),
+    ])
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.34,
+        obstacle_cloud_max_z=0.85,
+        return_diagnostics=True,
+        pack_clouds={'obstacle_cloud'},
+    )
+    assert out.width == 2
+    obs = diag['obstacle_cloud']
+    assert obs.width == 1
+    x, y, z, _ = struct.unpack_from('<fffI', obs.data, 0)
+    assert math.isclose(x, 1.234, abs_tol=1e-4)
+    assert math.isclose(y, -0.567, abs_tol=1e-4)
+    assert math.isclose(z, 0.321, abs_tol=1e-4)

@@ -378,6 +378,7 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  enable_outlier_filter=False, outlier_cell_size=0.045,
                  outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
                  near_halo_radius=0.65, near_halo_cell_size=0.06, near_halo_min_neighbors=8,
+                 obstacle_cloud_max_z=None,
                  return_layers=False, return_diagnostics=False, pack_clouds=None):
     """Filter robot self-returns, tilted floor leaks, and isolated outliers.
 
@@ -629,7 +630,10 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
         if 'ground_cloud' in want_set:
             diag['ground_cloud'] = _pack_cloud(msg, records, ground_mask, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
         if 'obstacle_cloud' in want_set:
-            diag['obstacle_cloud'] = _pack_cloud(msg, records, obstacle_mask, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
+            obs_pub_mask = obstacle_mask
+            if obstacle_cloud_max_z is not None:
+                obs_pub_mask = obstacle_mask & (base_flat[:, 2].reshape(obstacle_mask.shape) <= float(obstacle_cloud_max_z))
+            diag['obstacle_cloud'] = _pack_cloud(msg, records, obs_pub_mask, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
         if 'remaining_self_cloud' in want_set:
             diag['remaining_self_cloud'] = _pack_cloud(msg, records, residual_mask.reshape(keep.shape), xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
         return filtered_msg, diag
@@ -719,9 +723,10 @@ class RobotSelfFilter(Node):
         self.near_halo_radius = float(self.declare_parameter('near_halo_radius', 0.65).value)
         self.near_halo_cell_size = float(self.declare_parameter('near_halo_cell_size', 0.06).value)
         self.near_halo_min_neighbors = int(self.declare_parameter('near_halo_min_neighbors', 8).value)
+        self.obstacle_cloud_max_z = float(self.declare_parameter('obstacle_cloud_max_z', 0.85).value)
         self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)
         self.enable_motion_deskew = bool(self.declare_parameter('enable_motion_deskew', True).value)
-        self.time_slice_count = max(1, int(self.declare_parameter('time_slice_count', 4).value))
+        self.time_slice_count = max(1, int(self.declare_parameter('time_slice_count', 10).value))
         self.cached_ground_plane = None
         self.cached_ground_time = 0.0
 
@@ -928,6 +933,7 @@ class RobotSelfFilter(Node):
                     near_halo_radius=self.near_halo_radius,
                     near_halo_cell_size=self.near_halo_cell_size,
                     near_halo_min_neighbors=self.near_halo_min_neighbors,
+                    obstacle_cloud_max_z=self.obstacle_cloud_max_z,
                     return_diagnostics=want_diag,
                     pack_clouds=pack_clouds,
                 )

@@ -188,9 +188,9 @@ local_costmap:
       robot_base_frame: base_link
       use_sim_time: False
       rolling_window: true
-      width: 6
-      height: 6
-      resolution: 0.025
+      width: 3
+      height: 3
+      resolution: 0.005
       robot_radius: 0.2
       footprint: "[ [0.15, 0.15], [0.15, -0.15], [-0.15, -0.15], [-0.15, 0.15] ]"
       footprint_padding: 0.0
@@ -202,18 +202,18 @@ local_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.55     # 配合去畸变累积5-6帧，细结构清晰无拖影
+        voxel_decay: 0.60     # 配合10片毫米级去畸变累积6帧，细结构极其精准无拖影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.02   # 2cm高精度体素
+        voxel_size: 0.005   # 5mm毫米级高精度体素
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  # 仅保留当前最新帧，不叠旧帧
         max_obstacle_height: 0.75    # 严格限制在机器人碰撞高度(约0.65m)+0.10m安全余量
-        mark_threshold: 1      # 至少2个垂直体素(>=4cm)才标致死，抑制倾斜薄地面与孤立飞点
+        mark_threshold: 0      # 5mm高精度体素，由上游3D地面+tag+密度滤噪，单个体素精准标记细结构
         update_footprint_enabled: true
         combination_method: 1      # local无static_layer，保持1=max
-        obstacle_range: 5.0    #meters
+        obstacle_range: 2.2    #meters
         origin_z: 0.0    # 配合 min_obstacle_height=0.04 稳定保留细腿并过滤地面波纹
-        publish_voxel_map: true    # 发布未膨胀原始三维障碍体素供 RViz 分层验证
+        publish_voxel_map: false   # RViz直接显示1mm浮点级/livox/obstacle_cloud，省去体素序列化开销
         transform_tolerance: 0.3    # seconds
         mapping_mode: false  # default off, saves map not for navigation
         map_save_duration: 60.0     #default 60s, how often to autosave
@@ -225,8 +225,8 @@ local_costmap:
           marking: true
           clearing: true
 
-          obstacle_range: 8.0
-          raytrace_range: 9.0
+          obstacle_range: 2.2
+          raytrace_range: 2.6
 
           min_obstacle_height: 0.04    # 4cm以上全检，精准捕捉步兵轮子/装甲板/凳腿
           max_obstacle_height: 0.75    # 仅保留机器人碰撞高度内结构

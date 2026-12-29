@@ -186,12 +186,12 @@ local_costmap:
       robot_base_frame: base_link
       use_sim_time: False
       rolling_window: true
-      width: 5
-      height: 5
-      resolution: 0.025
+      width: 3
+      height: 3
+      resolution: 0.005
       footprint: "[ [0.34, 0.34], [0.34, -0.34], [-0.34, -0.34], [-0.34, 0.34] ]"
       footprint_padding: 0.0
-      # 真实68x68cm方形轮组轮廓(60cm底盘+轮子外框+2cm余量)：青色内切半径仅0.34m不堵窄通道，同时四角轮子(0.48m对角)100%防擦碰
+      # 真实68x68cm方形轮组轮廓(60cm底盘+轮子外框+2cm余量)：5mm毫米级局部代价地图，边缘平滑精准且四角轮子100%防擦碰
       plugins: ["stvl_voxel_layer","inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
@@ -203,18 +203,18 @@ local_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.50     # 配合去畸变累积5帧，细凳腿/边角清晰饱满且零拖影
+        voxel_decay: 0.60     # 配合10片毫米级去畸变累积6帧非重复扫描，轮廓极其精准且零拖影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.025   # 2.5cm高精度三维体素：兼顾细腿识别精度与10Hz满帧实时性
+        voxel_size: 0.005   # 5mm毫米级高精度三维体素：精确刻画细凳腿、墙角与低矮障碍轮廓
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
         max_obstacle_height: 0.75    # 严格限制在哨兵实际碰撞高度(约0.65m)+0.10m安全余量
-        mark_threshold: 1      # 2.5cm体素下至少2个垂直体素(>=5cm)标致死：保住全部细腿/低矮障碍且零空地误报
+        mark_threshold: 0      # 5mm体素下由上游3D地面+Livox硬件tag+近场密度滤噪，单个体素即精准标记，细结构零漏检
         update_footprint_enabled: true
         combination_method: 1      # local无static_layer，保持1=max
-        obstacle_range: 5.0    #meters
+        obstacle_range: 2.2    # 严格匹配3m×3m局部窗口(半径1.5m+斜角)，避免远距无效射线消耗CPU
         origin_z: 0.0    #meters
-        publish_voxel_map: true    # 发布未膨胀原始三维障碍体素供 RViz 分层验证
+        publish_voxel_map: false   # RViz直接显示1mm浮点级/livox/obstacle_cloud，省去体素序列化开销保实时帧率
         transform_tolerance: 0.4    # seconds
         mapping_mode: false  # default off, saves map not for navigation
         map_save_duration: 60.0     #default 60s, how often to autosave
@@ -226,8 +226,8 @@ local_costmap:
           marking: true
           clearing: true
 
-          obstacle_range: 8.0
-          raytrace_range: 9.0
+          obstacle_range: 2.2
+          raytrace_range: 2.6
 
           min_obstacle_height: 0.04     # 4cm以上全检，完整捕捉凳腿与低矮障碍边缘
           max_obstacle_height: 0.75     # 仅投影机器人碰撞高度内障碍物
@@ -236,7 +236,7 @@ local_costmap:
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 1          # 2cm高精度下必须为1（由上游3D去噪+mark_threshold=1抑噪），防止细腿/边缘被误删
+          voxel_min_points: 1          # 5mm高精度下为1，保留细腿与尖角边缘
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
@@ -292,16 +292,16 @@ global_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.50     # 配合去畸变累积5帧，细结构清晰无拖影
+        voxel_decay: 0.55     # 配合去畸变累积5-6帧，细结构清晰无拖影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.025   # 2.5cm高精度体素
+        voxel_size: 0.015   # 15mm高精度全局三维体素
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
         max_obstacle_height: 0.75    # 仅保留机器人实际碰撞高度内障碍物
-        mark_threshold: 1      # 至少2个垂直体素(>=5cm)才标致死，保留细障碍并抑制飞点
+        mark_threshold: 1      # 至少2个垂直体素(>=3cm)标致死，保留细障碍并抑制飞点
         update_footprint_enabled: true
         combination_method: 0      # 0=override：实测空闲射线可覆盖陈旧静态地图残留占用，未观测区(NO_INFORMATION)保留静态墙体
-        obstacle_range: 5.0    #meters
+        obstacle_range: 4.5    #meters
         origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
         transform_tolerance: 0.4    # seconds
@@ -315,8 +315,8 @@ global_costmap:
           marking: true
           clearing: true
 
-          obstacle_range: 8.0
-          raytrace_range: 9.0
+          obstacle_range: 5.0
+          raytrace_range: 5.5
 
           min_obstacle_height: 0.04     # 4cm以上全检，完整保留低矮障碍边缘
           max_obstacle_height: 0.75     # 仅投影机器人碰撞高度内障碍物

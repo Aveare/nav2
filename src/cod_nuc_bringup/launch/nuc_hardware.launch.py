@@ -54,7 +54,7 @@ def setup(context):
                  'target_frame': 'base_link', 'transform_tolerance': 0.3,
                  'min_height': 0.05, 'max_height': 0.75, 'scan_time': 0.1,
                  'angle_min': -3.141592653589793, 'angle_max': 3.141592653589793,
-                 'angle_increment': 0.004363323129986, 'range_min': 0.0,
+                 'angle_increment': 0.002181661564993, 'range_min': 0.0,
                  'range_max': 20.0, 'use_inf': True, 'use_sim_time': False}]),
     ]
     if enabled('start_lidar'):
