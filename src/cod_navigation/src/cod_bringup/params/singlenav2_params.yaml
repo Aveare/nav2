@@ -86,8 +86,8 @@ controller_server:
     FollowPath:
       plugin: "goal_approach_controller::GoalApproachController"
       inner_plugin: "nav2_mppi_controller::MPPIController"
-      approach_distance: 0.35 # 低速首测：提前减速，预留延迟与滑移距离
-      approach_velocity: 0.22
+      approach_distance: 0.25 # 仅最后25cm减速，避免途中提前限速到0.22m/s
+      approach_velocity: 0.26
       direct_approach_distance: 0.0 # 禁用绕过 MPPI 避障的直接驱动分支
       direct_approach_kp: 1.0 # 直接驱动禁用时不生效
       time_steps: 30 # 30 * 0.05 = 1.5 s 预测时域，降低CPU负载同时保持长视野
@@ -143,18 +143,18 @@ controller_server:
       ObstaclesCritic: #开启提供额外的障碍物排斥力
         enabled: true
         cost_power: 1
-        repulsion_weight: 2.0 #配合真实方形轮廓，过障碍物时主动避让四角轮子
-        critical_weight: 22.0 #紧贴碰撞边界的强保护权重，防止轮子擦碰
-        consider_footprint: true #启用真实68x68cm方形轮组轮廓碰撞检测（覆盖四角轮子）
+        repulsion_weight: 1.2 #适度排斥力：过障碍物平稳绕行不骤降速度
+        critical_weight: 14.0 #紧贴碰撞边界保护权重，防止轮子擦碰且不误刹死
+        consider_footprint: true #启用真实67x67cm方形轮组轮廓碰撞检测（覆盖四角轮子）
         collision_cost: 10000.0
-        collision_margin_distance: 0.04 #4cm动态缓冲
+        collision_margin_distance: 0.03 #3cm动态缓冲
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
         enabled: true
         cost_power: 1
-        cost_weight: 3.5 #适度引导轨迹居中远离四角擦碰
-        critical_cost: 253.0 #关键修正！只有 inscribed/lethal 才触发碰撞惩罚
+        cost_weight: 2.0 #平滑引导轨迹居中，避免近障过度减速
+        critical_cost: 254.0 #关键修复！consider_footprint=true时只能用254(LETHAL)，用253会把内切半径与轮角双重叠加成81cm导致近障报错刹停
         consider_footprint: true #启用真实方形轮廓代价值评估
         collision_cost: 1000000.0
         near_goal_distance: 0.5
@@ -198,8 +198,8 @@ local_costmap:
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 12.0 #平滑外围代价梯度，引导MPPI居中避开四角轮组擦碰
-        inflation_radius: 0.48 #覆盖650x650mm方形460-474mm四角外接半径，局部梯度的排斥力完整护住四轮角
+        cost_scaling_factor: 15.0 #紧凑清晰的代价衰减，近障流畅绕行不骤降速度
+        inflation_radius: 0.44 #覆盖650x650mm安全近障缓冲，避免过宽膨胀拖慢速度
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true

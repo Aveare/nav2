@@ -201,7 +201,7 @@ Visualization Manager:
       Class: rviz_default_plugins/PointCloud2
       Color: 255; 90; 0
       Color Transformer: FlatColor
-      Decay Time: 0.2
+      Decay Time: 0.35
       Enabled: true
       Name: 02c_ObstacleCloud
       Position Transformer: XYZ
