@@ -45,7 +45,7 @@ DEFAULT_SELF_FILTER_PRIMITIVES = [
         'frame': 'big_yaw_link',
         'type': 'cylinder',
         'center': [0.0, 0.0],
-        'radius': 0.40,
+        'radius': 0.46,
         'min_z': 0.22,
         'max_z': 0.75,
     },

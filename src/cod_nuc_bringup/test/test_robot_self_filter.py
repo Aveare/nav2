@@ -162,12 +162,12 @@ def test_3d_multiframe_self_filter_tracks_rotating_turret_and_preserves_near_obs
     # Points in sensor (=big_yaw_link) coordinates:
     # 1. Gun barrel protrusion at +0.42m along big_yaw +X, z=0.40m -> MUST be filtered as self
     # 2. Rear chassis corner at base_link (-0.45, -0.10, 0.10) => in big_yaw (-0.10, +0.45, 0.10) -> MUST be filtered as self
-    # 3. Close external obstacle right beside turret at big_yaw (0.0, -0.45, 0.35) -> base_link (+0.45, 0.0, 0.35), outside all 3D boxes -> MUST BE KEPT!
+    # 3. Close external obstacle right beside turret at big_yaw (0.0, -0.48, 0.35) -> base_link (+0.48, 0.0, 0.35), outside all 3D boxes -> MUST BE KEPT!
     # 4. Close external low obstacle in front of chassis at base_link (+0.52, 0.0, 0.12) => big_yaw (0.0, -0.52, 0.12) -> MUST BE KEPT!
     pts = [
         (0.42, 0.0, 0.40, 1),    # barrel (self in big_yaw_link)
         (-0.10, 0.45, 0.10, 2),  # rear chassis corner (self in base_link)
-        (0.0, -0.45, 0.35, 3),   # close external obstacle beside turret (KEEP!)
+        (0.0, -0.48, 0.35, 3),   # close external obstacle beside turret (KEEP!)
         (0.0, -0.52, 0.12, 4),   # close external low obstacle in front of chassis (KEEP!)
     ]
     msg = cloud(pts)
