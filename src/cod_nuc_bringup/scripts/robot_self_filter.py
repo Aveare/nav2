@@ -378,6 +378,7 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  enable_outlier_filter=False, outlier_cell_size=0.045,
                  outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
                  near_halo_radius=0.65, near_halo_cell_size=0.06, near_halo_min_neighbors=8,
+                 mid_edge_radius=3.0, mid_edge_cell_size=0.035, mid_edge_min_neighbors=0,
                  obstacle_cloud_max_z=None,
                  return_layers=False, return_diagnostics=False, pack_clouds=None):
     """Filter robot self-returns, tilted floor leaks, and isolated outliers.
@@ -561,6 +562,26 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             keep.ravel()[rejected] = False
             obstacle_mask.ravel()[rejected] = False
 
+        # Mid-range edge-blooming density filter (r <= mid_edge_radius):
+        # trims sparse outer grazing/blooming fringe points (~3-4cm halo on isolated obstacles)
+        # while preserving dense real surfaces and thin legs.
+        if mid_edge_radius > 0.0 and mid_edge_min_neighbors > outlier_min_neighbors:
+            mid_cand = (obstacle_mask.ravel()
+                        & (base_flat[:, 2] >= ground_clearing_max_z)
+                        & (base_flat[:, 2] <= outlier_max_z)
+                        & (r_xy_sq <= mid_edge_radius ** 2))
+            mid_indices = np.flatnonzero(mid_cand)
+            if len(mid_indices):
+                mid_inlier = voxel_neighborhood_inliers(
+                    base_flat[mid_indices],
+                    cell_size=mid_edge_cell_size,
+                    min_neighbors=mid_edge_min_neighbors,
+                )
+                mid_rej = mid_indices[~mid_inlier]
+                outlier_removed += int(len(mid_rej))
+                keep.ravel()[mid_rej] = False
+                obstacle_mask.ravel()[mid_rej] = False
+
         # Stronger density check ONLY in the near-robot self-grazing halo ring (r <= near_halo_radius):
         # eliminates 1-4 pt/frame laser edge-split self-ghosts while keeping dense real nearby obstacles!
         if near_halo_radius > 0.0 and near_halo_min_neighbors > outlier_min_neighbors:
@@ -723,6 +744,11 @@ class RobotSelfFilter(Node):
         self.near_halo_radius = float(self.declare_parameter('near_halo_radius', 0.65).value)
         self.near_halo_cell_size = float(self.declare_parameter('near_halo_cell_size', 0.06).value)
         self.near_halo_min_neighbors = int(self.declare_parameter('near_halo_min_neighbors', 8).value)
+        self.mid_edge_radius = float(self.declare_parameter('mid_edge_radius', 3.0).value)
+        self.mid_edge_cell_size = float(self.declare_parameter('mid_edge_cell_size', 0.035).value)
+        self.mid_edge_min_neighbors = int(self.declare_parameter('mid_edge_min_neighbors', 6).value)
+        self.deskew_min_trans_m = float(self.declare_parameter('deskew_min_trans_m', 0.015).value)
+        self.deskew_min_rot_rad = float(self.declare_parameter('deskew_min_rot_rad', 0.015).value)
         self.obstacle_cloud_max_z = float(self.declare_parameter('obstacle_cloud_max_z', 0.85).value)
         self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)
         self.enable_motion_deskew = bool(self.declare_parameter('enable_motion_deskew', True).value)
@@ -882,7 +908,19 @@ class RobotSelfFilter(Node):
                     base_time_slices = built_base_slices
                     slices_used = len(built_base_slices)
                 if self.enable_motion_deskew and len(built_deskew_slices) == len(built_base_slices) and len(built_deskew_slices) > 1:
-                    deskew_slices = built_deskew_slices
+                    # Stationary deadband: skip noisy LIO odom micro-jitter when robot is effectively parked.
+                    max_d_trans = 0.0
+                    max_d_rot = 0.0
+                    for dmat, _ in built_deskew_slices:
+                        dt_m = float(np.linalg.norm(dmat[:3, 3]))
+                        cos_a = max(-1.0, min(1.0, 0.5 * (float(np.trace(dmat[:3, :3])) - 1.0)))
+                        dr_r = math.acos(cos_a)
+                        if dt_m > max_d_trans:
+                            max_d_trans = dt_m
+                        if dr_r > max_d_rot:
+                            max_d_rot = dr_r
+                    if max_d_trans >= self.deskew_min_trans_m or max_d_rot >= self.deskew_min_rot_rad:
+                        deskew_slices = built_deskew_slices
 
             now_m = time.monotonic()
             fallback_plane = (
@@ -933,6 +971,9 @@ class RobotSelfFilter(Node):
                     near_halo_radius=self.near_halo_radius,
                     near_halo_cell_size=self.near_halo_cell_size,
                     near_halo_min_neighbors=self.near_halo_min_neighbors,
+                    mid_edge_radius=self.mid_edge_radius,
+                    mid_edge_cell_size=self.mid_edge_cell_size,
+                    mid_edge_min_neighbors=self.mid_edge_min_neighbors,
                     obstacle_cloud_max_z=self.obstacle_cloud_max_z,
                     return_diagnostics=want_diag,
                     pack_clouds=pack_clouds,

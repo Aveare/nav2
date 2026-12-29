@@ -367,3 +367,23 @@ def test_obstacle_cloud_max_z_caps_ceiling_while_preserving_mm_precision():
     assert math.isclose(x, 1.234, abs_tol=1e-4)
     assert math.isclose(y, -0.567, abs_tol=1e-4)
     assert math.isclose(z, 0.321, abs_tol=1e-4)
+
+
+def test_mid_edge_blooming_filter_trims_sparse_fringe_preserves_solid_surface():
+    # Solid obstacle face at x=1.20m (12 dense points) + 3 sparse grazing fringe points 8cm outside at x=1.28m
+    solid = [(1.20 + 0.005 * dx, 0.005 * dy, 0.20 + 0.01 * dz, 30)
+             for dx in range(2) for dy in range(2) for dz in range(3)]
+    fringe = [(1.28, 0.12, 0.22, 4), (1.285, 0.125, 0.225, 4), (1.29, 0.12, 0.23, 5)]
+    msg = cloud(solid + fringe)
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.34,
+        enable_outlier_filter=True,
+        outlier_cell_size=0.045,
+        outlier_min_neighbors=3,
+        mid_edge_radius=3.0,
+        mid_edge_cell_size=0.035,
+        mid_edge_min_neighbors=6,
+        return_diagnostics=True,
+    )
+    assert out.width == len(solid)
+    assert diag['stats']['outlier_removed_points'] == len(fringe)

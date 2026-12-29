@@ -203,7 +203,7 @@ local_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.60     # 配合10片毫米级去畸变累积6帧非重复扫描，轮廓极其精准且零拖影
+        voxel_decay: 0.30     # 累积3帧非重复扫描，兼顾5mm轮廓完整度与抑制静止高斯尾部外扩
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.005   # 5mm毫米级高精度三维体素：精确刻画细凳腿、墙角与低矮障碍轮廓
         track_unknown_space: true   #default space is unknown
@@ -292,7 +292,7 @@ global_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.55     # 配合去畸变累积5-6帧，细结构清晰无拖影
+        voxel_decay: 0.35     # 配合去畸变累积3-4帧，减少静止极值外扩且无拖影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.015   # 15mm高精度全局三维体素
         track_unknown_space: true   #default space is unknown

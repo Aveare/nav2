@@ -14,7 +14,7 @@ small_point_lio:
         min_distance: 0.5                          # 点云半径最小值，小于该值会被过滤
         max_distance: 1000.0                       # 点云半径最大值，大于该值会被过滤
         space_downsample: true                     # 是否启用点云降采样
-        space_downsample_leaf_size: 0.2            # 室内保留墙面细节；0.5 m 实测会放大静止里程计抖动
+        space_downsample_leaf_size: 0.08           # 8cm精细室内降采样，显著压低静止里程计抖动（原0.2m抖动达58mm）
 
         # IMU处理
         gravity: [0.0, 0.0, -9.810]                # 重力
@@ -25,7 +25,7 @@ small_point_lio:
         acc_norm: 1.0                              # IMU的加速度模长
 
         # 地图
-        map_resolution: 0.5                        # 地图分辨率
+        map_resolution: 0.15                       # 15cm室内高精度体素地图，消除0.5m粗栅格引起的静止位姿跳动
         init_map_size: 10                          # 接收到多少个点才初始化地图
 
         # 雷达与IMU相对位姿
@@ -46,8 +46,8 @@ small_point_lio:
         omg_cov: 1000.0                            # 角速度的协方差
         ba_cov: 0.0001                             # 加速度偏置的协方差
         bg_cov: 0.0001                             # 角速度偏置的协方差
-        plane_threshold: 0.1                       # 平面匹配阈值，越小表示越严格
-        match_sqaured: 81.0                        # 当前点是否在平面上的阈值，越小表示越严格
+        plane_threshold: 0.05                      # 更严格的室内平面匹配阈值，抑制边缘噪点拉偏位姿
+        match_sqaured: 25.0                        # 收紧点面残差门限，防止外围飞点引起静止跳变
 
         # 数据发布
         publish_odometry_without_downsample: false # 是否发布高频的里程计，需要注意的是这并不能提高里程计的实时性，反而会导致性能下降，建议通过增加点云发布频率来获得高频和高实时性的里程计

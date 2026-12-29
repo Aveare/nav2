@@ -202,7 +202,7 @@ local_costmap:
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.60     # 配合10片毫米级去畸变累积6帧，细结构极其精准无拖影
+        voxel_decay: 0.30     # 累积3帧非重复扫描，抑制静止高斯尾部外扩
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.005   # 5mm毫米级高精度体素
         track_unknown_space: true   #default space is unknown
