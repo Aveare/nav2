@@ -135,17 +135,17 @@ controller_server:
         cost_power: 1
         cost_weight: 4.0
 
-      GoalCritic: #必须开启，否则机器人没有到达目标的动力
+      GoalCritic: #仅在最终接近目标时轻柔收尾，绝不在绕障途中强拉直冲障碍物
         enabled: true
         cost_power: 1
-        cost_weight: 25.0 #提高权重，增强最终接近阶段的目标吸引力，防止弧线绕圈
-        threshold_to_consider: 4.0
+        cost_weight: 5.0 #从25.0降至5.0，彻底消除越过障碍物直线拉向目标的冲动
+        threshold_to_consider: 1.0 #仅距目标1m内生效，远距完全交给PathFollow沿绕障线走
       ObstaclesCritic: #开启提供额外的障碍物排斥力
         enabled: true
         cost_power: 1
-        repulsion_weight: 3.0 #增强主动绕障排斥力，提前拉开与障碍物的安全横向距离
-        critical_weight: 25.0 #强力护住650x650mm实车四角轮组，绝不贴脸擦边
-        consider_footprint: true #启用真实650x650mm+5.5cm余量方形轮廓碰撞检测
+        repulsion_weight: 4.0 #强力主动绕障排斥，提前拉开与障碍物的安全横向距离
+        critical_weight: 30.0 #强力护住650x650mm实车四角轮组，绝不贴脸擦边
+        consider_footprint: true #启用真实650x650mm+3.5cm余量方形轮廓碰撞检测
         collision_cost: 10000.0
         collision_margin_distance: 0.05 #5cm精准提前避让缓冲，兼顾防擦碰与1.1m窄道顺畅通过
         near_goal_distance: 0.5
@@ -160,20 +160,20 @@ controller_server:
         near_goal_distance: 0.5
         trajectory_point_step: 2
 
-      PathFollowCritic: #必须开启，这是防止乱跑的核心
+      PathFollowCritic: #必须开启，这是严格按绕障规划线走的核心
         enabled: true
         cost_power: 1
-        cost_weight: 22.0
-        offset_from_furthest: 5 #关注路径前方更远的点
-        threshold_to_consider: 1.0 #放大关闭距离，让GoalCritic在近目标区域主导，防止画弧
+        cost_weight: 35.0 #大幅高于GoalCritic(5.0)，强迫全向底盘严格贴着全局绕障弧线走
+        offset_from_furthest: 6 #适当提前看前方绕障弧线切点
+        threshold_to_consider: 0.25 #持续生效直到距目标25cm，绝不在1m处提前关闭导致直冲障碍物
 
-      PathAlignCritic: #让轨迹方向与路径对齐，高速下更平滑
+      PathAlignCritic: #让轨迹方向与绕障路径切线严格对齐
         enabled: true
         cost_power: 1
-        cost_weight: 15.0
+        cost_weight: 20.0
         max_path_occupancy_ratio: 0.05
         trajectory_point_step: 4
-        threshold_to_consider: 0.8 #放大关闭距离，与PathFollowCritic同步，减少近目标干扰
+        threshold_to_consider: 0.25 #与PathFollowCritic同步保持到距目标25cm
         offset_from_furthest: 20
         use_path_orientations: false #omni机器人用运动方向而非朝向
 

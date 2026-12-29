@@ -53,6 +53,7 @@ class SentryUSBBridge(Node):
         self.port = resolve_serial_port(self.configured_port)
         self.enable_drive = self.declare_parameter('enable_drive', False).value
         self.enable_autoaim = self.declare_parameter('enable_autoaim', False).value
+        self.cmd_yaw_offset_deg = float(self.declare_parameter('cmd_yaw_offset_deg', 0.0).value)
         self.autoaim_timeout = max(.02, float(self.declare_parameter('autoaim_timeout', .1).value))
         self.connection = None
         self.has_connected = False
@@ -124,6 +125,11 @@ class SentryUSBBridge(Node):
             self.command_at = float('-inf')
             self.get_logger().error('Rejected non-finite or over-limit chassis command', throttle_duration_sec=2.0)
             return
+        if abs(self.cmd_yaw_offset_deg) > 1e-6:
+            rad = math.radians(self.cmd_yaw_offset_deg)
+            c, s = math.cos(rad), math.sin(rad)
+            vx, vy, wz = values
+            values = (vx * c - vy * s, vx * s + vy * c, wz)
         self.command = values
         self.command_at = time.monotonic()
 
