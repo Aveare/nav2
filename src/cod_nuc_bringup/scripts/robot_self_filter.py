@@ -752,13 +752,22 @@ class RobotSelfFilter(Node):
         self.debug_stats_pub = self.create_publisher(String, '/debug/self_filter_stats', 5)
 
         self.subscription = self.create_subscription(
-            PointCloud2, '/livox/lidar', self.pending.append, qos_profile_sensor_data)
-        self.timer = self.create_timer(0.01, self.process)
+            PointCloud2, '/livox/lidar', self._enqueue_cloud, qos_profile_sensor_data)
+        self.timer = self.create_timer(0.015, self.process)
         self.marker_timer = self.create_timer(1.0, self.publish_geometry_markers)
         self.get_logger().info(
             f'RobotSelfFilter active: use_3d={self.use_3d_self_filter}, '
             f'primitives={[p["name"] + "@" + p["frame"] for p in self.self_primitives]}'
         )
+
+    def _enqueue_cloud(self, msg):
+        pts_ts = None
+        t_end_ns = None
+        if (self.enable_time_slice_tf or self.enable_motion_deskew) and self.time_slice_count > 1:
+            pts_ts = _extract_point_timestamps_ns(msg)
+            if pts_ts is not None:
+                t_end_ns = int(pts_ts.max())
+        self.pending.append((msg, pts_ts, t_end_ns))
 
     def publish_geometry_markers(self):
         if self.debug_geom_pub.get_subscription_count() > 0 and self.self_primitives:
@@ -779,7 +788,7 @@ class RobotSelfFilter(Node):
 
     def process(self):
         while self.pending:
-            msg = self.pending[0]
+            msg, pts_ts, t_end_ns = self.pending[0]
             stamp = Time.from_msg(msg.header.stamp)
             age = (self.get_clock().now() - stamp).nanoseconds / 1e9
             if not msg.header.frame_id or stamp.nanoseconds == 0 or age > self.max_age or age < -0.05:
@@ -800,19 +809,10 @@ class RobotSelfFilter(Node):
                 self.get_logger().warning('Waiting for cloud-time base_link/big_yaw_link TF', throttle_duration_sec=5.0)
                 return
 
-            pts_ts = None
-            if (self.enable_time_slice_tf or self.enable_motion_deskew) and self.time_slice_count > 1:
-                pts_ts = _extract_point_timestamps_ns(msg)
-                if pts_ts is not None:
-                    # Wait briefly for scan-end TF (both base_link and odom if odom exists) so deskew & slices succeed.
-                    t_end_ns = int(pts_ts.max())
-                    if age < max(0.16, self.max_age - 0.05):
-                        if not self.buffer.can_transform('base_link', msg.header.frame_id, Time(nanoseconds=t_end_ns)):
-                            return
-                        if (self.enable_motion_deskew
-                                and self.buffer.can_transform('odom', msg.header.frame_id, Time(seconds=0))
-                                and not self.buffer.can_transform('odom', msg.header.frame_id, Time(nanoseconds=t_end_ns))):
-                            return
+            if t_end_ns is not None and age < 0.13:
+                # Wait briefly only for 50Hz base_link TF at scan-end; never stall 100ms waiting on 10Hz odom.
+                if not self.buffer.can_transform('base_link', msg.header.frame_id, Time(nanoseconds=t_end_ns)):
+                    return
 
             self.pending.popleft()
             t0 = time.perf_counter()
@@ -831,7 +831,11 @@ class RobotSelfFilter(Node):
                         odom_ref = self._lookup_matrix('odom', msg.header.frame_id, stamp)
                         odom_ref_inv = np.linalg.inv(odom_ref)
                     except TransformException:
-                        odom_ref_inv = None
+                        try:
+                            odom_ref = self._lookup_matrix('odom', msg.header.frame_id, Time(seconds=0))
+                            odom_ref_inv = np.linalg.inv(odom_ref)
+                        except TransformException:
+                            odom_ref_inv = None
                 latest_base_mat = None
                 latest_odom_mat = None
                 for i in range(self.time_slice_count):
