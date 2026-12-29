@@ -674,6 +674,15 @@ static void gimbal_small_yaw_task(float now_ms)
     sentry_small_yaw_last_ms = now_ms;
     const float dt_s = (dt_ms > 0.0f && dt_ms <= 50.0f) ? dt_ms * 0.001f : 0.0f;
 
+    /* 即使禁用小 yaw 出力，也先更新只读关节角供 0x1022 遥测诊断 */
+    if (online)
+    {
+        const float c_ro = (float)motor->measure.ecd - (float)SENTRY_SMALL_YAW_CENTER_ECD;
+        const float w_ro =
+            (c_ro > 4096.0f) ? (c_ro - 8192.0f) : ((c_ro < -4096.0f) ? (c_ro + 8192.0f) : c_ro);
+        sentry_small_yaw_joint_deg = w_ro * (360.0f / 8192.0f);
+    }
+
     if (!(command_active && online))
     {
         sentry_small_yaw_target_init = 0u; // 掉线/急停后重新解锁时回到中位
