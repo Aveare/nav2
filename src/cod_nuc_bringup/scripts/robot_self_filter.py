@@ -37,15 +37,15 @@ DEFAULT_SELF_FILTER_PRIMITIVES = [
         'name': 'chassis_lower_box',
         'frame': 'base_link',
         'type': 'box',
-        'min': [-0.46, -0.40, -0.10],
-        'max': [0.42, 0.40, 0.28],
+        'min': [-0.48, -0.45, -0.10],
+        'max': [0.44, 0.45, 0.28],
     },
     {
         'name': 'turret_column_cyl',
         'frame': 'big_yaw_link',
         'type': 'cylinder',
         'center': [0.0, 0.0],
-        'radius': 0.38,
+        'radius': 0.40,
         'min_z': 0.22,
         'max_z': 0.75,
     },
@@ -303,6 +303,19 @@ def _is_valid_deskew_delta(mat, max_trans=0.5, max_rot_rad=0.8):
     return math.acos(cos_a) <= max_rot_rad
 
 
+def _extract_livox_tags(msg):
+    """Return uint8 Livox tag array if a scalar UINT8 `tag` field exists, else None."""
+    fields = {f.name: f for f in msg.fields}
+    tf = fields.get('tag')
+    if tf is None or tf.count != 1 or tf.datatype != 2 or tf.offset < 0 or tf.offset + 1 > msg.point_step:
+        return None
+    arr = np.ndarray(
+        (msg.height, msg.width), dtype=np.uint8,
+        buffer=msg.data, offset=tf.offset, strides=(msg.row_step, msg.point_step),
+    )
+    return arr
+
+
 def _extract_point_timestamps_ns(msg):
     """Return per-point timestamps in nanoseconds if a scalar FLOAT64/UINT64 timestamp field exists."""
     fields = {f.name: f for f in msg.fields}
@@ -358,11 +371,13 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  base_time_slices=None, deskew_slices=None,
                  combine_radius_and_footprint=False,
                  nav_footprint_radius=0.34,
+                 enable_livox_tag_filter=False,
                  enable_ground_filter=False, ground_distance_threshold=0.042,
                  ground_max_tilt_deg=10.0, ground_min_inliers=80,
                  ground_clearing_max_z=-10.0, fallback_ground_plane=None,
                  enable_outlier_filter=False, outlier_cell_size=0.045,
                  outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
+                 near_halo_radius=0.65, near_halo_cell_size=0.06, near_halo_min_neighbors=8,
                  return_layers=False, return_diagnostics=False, pack_clouds=None):
     """Filter robot self-returns, tilted floor leaks, and isolated outliers.
 
@@ -484,12 +499,21 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
     self_mask = finite & is_self
     env_mask = finite & (~is_self)
     keep = env_mask.copy()
+    tag_removed = 0
+    if enable_livox_tag_filter and np.any(keep):
+        tags = _extract_livox_tags(msg)
+        if tags is not None:
+            # Livox Mid-360S tag bits 0..3 flag spatial blooming/multipath and edge-split stray points.
+            bad_tag = keep & ((tags & 0x0F) != 0)
+            tag_removed = int(np.count_nonzero(bad_tag))
+            keep &= ~bad_tag
     records = np.ndarray((msg.height, msg.width, msg.point_step), dtype=np.uint8,
                          buffer=msg.data, strides=(msg.row_step, msg.point_step, 1))
 
     ground_mask = np.zeros_like(keep, dtype=bool)
     obstacle_mask = keep.copy()
     outlier_removed = 0
+    near_halo_removed = 0
     fitted_ground_plane = None
     used_cached_ground = False
 
@@ -536,6 +560,25 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             keep.ravel()[rejected] = False
             obstacle_mask.ravel()[rejected] = False
 
+        # Stronger density check ONLY in the near-robot self-grazing halo ring (r <= near_halo_radius):
+        # eliminates 1-4 pt/frame laser edge-split self-ghosts while keeping dense real nearby obstacles!
+        if near_halo_radius > 0.0 and near_halo_min_neighbors > outlier_min_neighbors:
+            near_cand = (obstacle_mask.ravel()
+                         & (base_flat[:, 2] >= ground_clearing_max_z)
+                         & (base_flat[:, 2] <= outlier_max_z)
+                         & (r_xy_sq <= near_halo_radius ** 2))
+            near_indices = np.flatnonzero(near_cand)
+            if len(near_indices):
+                near_inlier = voxel_neighborhood_inliers(
+                    base_flat[near_indices],
+                    cell_size=near_halo_cell_size,
+                    min_neighbors=near_halo_min_neighbors,
+                )
+                near_rej = near_indices[~near_inlier]
+                near_halo_removed = int(len(near_rej))
+                keep.ravel()[near_rej] = False
+                obstacle_mask.ravel()[near_rej] = False
+
     filtered_msg = _pack_cloud(msg, records, keep, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
     if return_diagnostics:
         base_flat = (
@@ -567,7 +610,9 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             'ground_points': int(np.count_nonzero(ground_mask)),
             'ground_used_cache': used_cached_ground,
             'deskewed': xyz_out_flat is not None,
+            'tag_removed_points': tag_removed,
             'outlier_removed_points': outlier_removed,
+            'near_halo_removed_points': near_halo_removed,
             'final_output_points': int(np.count_nonzero(keep)),
             'residual_inside_nav_footprint': int(np.count_nonzero(residual_mask)),
             'nearest_obstacle_dist_m': nearest_dist,
@@ -656,6 +701,7 @@ class RobotSelfFilter(Node):
             self.self_primitives = []
 
         self.max_age = float(self.declare_parameter('max_sample_age', 0.3).value)
+        self.enable_livox_tag_filter = bool(self.declare_parameter('enable_livox_tag_filter', True).value)
         self.enable_ground_filter = bool(self.declare_parameter('enable_ground_filter', True).value)
         self.ground_distance_threshold = float(
             self.declare_parameter('ground_distance_threshold', 0.042).value)
@@ -670,6 +716,9 @@ class RobotSelfFilter(Node):
         self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 3).value)
         self.outlier_max_z = float(self.declare_parameter('outlier_max_z', 1.2).value)
         self.outlier_max_range = float(self.declare_parameter('outlier_max_range', 10.0).value)
+        self.near_halo_radius = float(self.declare_parameter('near_halo_radius', 0.65).value)
+        self.near_halo_cell_size = float(self.declare_parameter('near_halo_cell_size', 0.06).value)
+        self.near_halo_min_neighbors = int(self.declare_parameter('near_halo_min_neighbors', 8).value)
         self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)
         self.enable_motion_deskew = bool(self.declare_parameter('enable_motion_deskew', True).value)
         self.time_slice_count = max(1, int(self.declare_parameter('time_slice_count', 4).value))
@@ -755,10 +804,14 @@ class RobotSelfFilter(Node):
             if (self.enable_time_slice_tf or self.enable_motion_deskew) and self.time_slice_count > 1:
                 pts_ts = _extract_point_timestamps_ns(msg)
                 if pts_ts is not None:
-                    # Wait briefly for scan-end TF if cloud is still fresh so later slices don't fall back to stale t_min.
+                    # Wait briefly for scan-end TF (both base_link and odom if odom exists) so deskew & slices succeed.
                     t_end_ns = int(pts_ts.max())
-                    if age < max(0.14, self.max_age - 0.06):
+                    if age < max(0.16, self.max_age - 0.05):
                         if not self.buffer.can_transform('base_link', msg.header.frame_id, Time(nanoseconds=t_end_ns)):
+                            return
+                        if (self.enable_motion_deskew
+                                and self.buffer.can_transform('odom', msg.header.frame_id, Time(seconds=0))
+                                and not self.buffer.can_transform('odom', msg.header.frame_id, Time(nanoseconds=t_end_ns))):
                             return
 
             self.pending.popleft()
@@ -856,6 +909,7 @@ class RobotSelfFilter(Node):
                     deskew_slices=deskew_slices,
                     combine_radius_and_footprint=self.combine_radius_and_footprint,
                     nav_footprint_radius=self.nav_footprint_radius,
+                    enable_livox_tag_filter=self.enable_livox_tag_filter,
                     enable_ground_filter=self.enable_ground_filter,
                     ground_distance_threshold=self.ground_distance_threshold,
                     ground_max_tilt_deg=self.ground_max_tilt_deg,
@@ -867,6 +921,9 @@ class RobotSelfFilter(Node):
                     outlier_min_neighbors=self.outlier_min_neighbors,
                     outlier_max_z=self.outlier_max_z,
                     outlier_max_range=self.outlier_max_range,
+                    near_halo_radius=self.near_halo_radius,
+                    near_halo_cell_size=self.near_halo_cell_size,
+                    near_halo_min_neighbors=self.near_halo_min_neighbors,
                     return_diagnostics=want_diag,
                     pack_clouds=pack_clouds,
                 )

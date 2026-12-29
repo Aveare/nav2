@@ -279,14 +279,14 @@ def test_cached_ground_plane_fallback_prevents_moving_floor_dump():
 
 def test_front_corner_and_small_yaw_barrel_sweep_filtered():
     from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
-    # Front chassis corner at (+0.40, +0.38, 0.15), deck at (+0.38, 0.0, 0.26),
+    # Front chassis corner at (+0.42, +0.43, 0.15), deck at (+0.38, 0.0, 0.26),
     # deflected small-yaw barrel at (+0.36, +0.20, 0.42),
-    # PLUS near-wheel real obstacle at (+0.46, 0.0, 0.15) that MUST BE PRESERVED so wheels don't hit it!
+    # PLUS near-wheel real obstacle at (+0.48, 0.0, 0.15) that MUST BE PRESERVED!
     msg = cloud([
-        (0.40, 0.38, 0.15, 1),
+        (0.42, 0.43, 0.15, 1),
         (0.38, 0.00, 0.26, 2),
         (0.36, 0.20, 0.42, 3),
-        (0.46, 0.00, 0.15, 4),
+        (0.48, 0.00, 0.15, 4),
     ])
     out, diag = filter_cloud(
         msg, np.eye(4), 0.34,
@@ -297,4 +297,51 @@ def test_front_corner_and_small_yaw_barrel_sweep_filtered():
     assert out.width == 1
     assert diag['stats']['self_filtered_points'] == 3
     assert diag['stats']['residual_inside_nav_footprint'] == 0
-    assert diag['stats']['nearest_obstacle_dist_m'] == 0.46
+    assert diag['stats']['nearest_obstacle_dist_m'] == 0.48
+
+
+def test_livox_tag_and_near_halo_ghost_rejection_preserves_dense_near_obstacle():
+    # Build a Livox-like cloud with uint8 `tag` field at offset 16:
+    # - 4 sparse self-grazing ghost points at (-0.07, -0.50, 0.06) (2 with tag=2, 2 with tag=0) -> ALL rejected!
+    # - 12 dense real stool-leg points at (+0.52, 0.0, 0.10..0.22) with tag=0 -> ALL kept!
+    # - 1 far stray point with tag=2 at (1.5, 0.0, 0.30) -> rejected by tag filter!
+    pts = [
+        (-0.07, -0.50, 0.06, 3.0, 2),
+        (-0.07, -0.51, 0.07, 3.0, 2),
+        (-0.07, -0.50, 0.08, 4.0, 0),
+        (-0.07, -0.51, 0.09, 4.0, 0),
+        (1.50, 0.00, 0.30, 5.0, 2),
+    ] + [
+        (0.52 + 0.01 * dx, 0.01 * dy, 0.10 + 0.03 * dz, 40.0, 0)
+        for dx in range(2) for dy in range(2) for dz in range(3)
+    ]
+    msg = PointCloud2()
+    msg.header.frame_id = 'livox_frame'
+    msg.header.stamp.sec = 10
+    msg.width = len(pts)
+    msg.height = 1
+    msg.point_step = 17
+    msg.row_step = msg.width * 17
+    msg.is_bigendian = False
+    msg.fields = [
+        PointField(name='x', offset=0, datatype=PointField.FLOAT32, count=1),
+        PointField(name='y', offset=4, datatype=PointField.FLOAT32, count=1),
+        PointField(name='z', offset=8, datatype=PointField.FLOAT32, count=1),
+        PointField(name='intensity', offset=12, datatype=PointField.FLOAT32, count=1),
+        PointField(name='tag', offset=16, datatype=2, count=1),
+    ]
+    msg.data = b''.join(struct.pack('<ffffB', *p) for p in pts)
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.34,
+        enable_livox_tag_filter=True,
+        enable_outlier_filter=True,
+        outlier_cell_size=0.045,
+        outlier_min_neighbors=3,
+        near_halo_radius=0.65,
+        near_halo_cell_size=0.06,
+        near_halo_min_neighbors=8,
+        return_diagnostics=True,
+    )
+    assert diag['stats']['tag_removed_points'] == 3
+    assert out.width == 12
+    assert diag['stats']['nearest_obstacle_dist_m'] >= 0.51
