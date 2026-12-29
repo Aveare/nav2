@@ -199,15 +199,15 @@ Visualization Manager:
       Autocompute Intensity Bounds: true
       Channel Name: intensity
       Class: rviz_default_plugins/PointCloud2
-      Color: 255; 90; 0
+      Color: 255; 70; 0
       Color Transformer: FlatColor
-      Decay Time: 0.35
+      Decay Time: 0.3
       Enabled: true
       Name: 02c_ObstacleCloud
       Position Transformer: XYZ
       Selectable: false
-      Size (Pixels): 2
-      Size (m): 0.005
+      Size (Pixels): 3
+      Size (m): 0.008
       Style: Points
       Topic:
         Depth: 5
@@ -224,7 +224,7 @@ Visualization Manager:
       Color: 255; 40; 40
       Color Transformer: FlatColor
       Decay Time: 0
-      Enabled: true
+      Enabled: false
       Name: 03_LaserScan_2D
       Position Transformer: XYZ
       Selectable: false
@@ -238,8 +238,8 @@ Visualization Manager:
         Reliability Policy: Best Effort
         Value: /scan
       Use Fixed Frame: true
-      Value: true
-    - Alpha: 0.9
+      Value: false
+    - Alpha: 0.45
       Class: rviz_default_plugins/Map
       Color Scheme: map
       Draw Behind: true
@@ -285,7 +285,7 @@ Visualization Manager:
       Class: rviz_default_plugins/Map
       Color Scheme: costmap
       Draw Behind: false
-      Enabled: true
+      Enabled: false
       Name: 06_GlobalCostmap
       Topic:
         Depth: 1
@@ -300,8 +300,8 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /global_costmap/costmap_updates
       Use Timestamp: false
-      Value: true
-    - Alpha: 0.55
+      Value: false
+    - Alpha: 0.50
       Class: rviz_default_plugins/Map
       Color Scheme: costmap
       Draw Behind: false
@@ -411,6 +411,28 @@ Visualization Manager:
       Value: true
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true
+      Name: 12_MPPI_Trajectories
+      Namespaces: {}
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /trajectories
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: 13_AvoidanceStrategy_HUD
+      Namespaces: {}
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /debug/avoidance_overlay
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
       Name: Waypoints
       Namespaces: {}
       Topic:
@@ -422,7 +444,7 @@ Visualization Manager:
       Value: true
   Enabled: true
   Global Options:
-    Background Color: 48; 48; 48
+    Background Color: 28; 32; 38
     Fixed Frame: map
     Frame Rate: 20
   Name: root
@@ -467,7 +489,7 @@ Visualization Manager:
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.01
-      Scale: 165
+      Scale: 185
       Target Frame: base_link
       Value: TopDownOrtho (rviz)
       X: 0

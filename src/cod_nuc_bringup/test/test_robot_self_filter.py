@@ -387,3 +387,19 @@ def test_mid_edge_blooming_filter_trims_sparse_fringe_preserves_solid_surface():
     )
     assert out.width == len(solid)
     assert diag['stats']['outlier_removed_points'] == len(fringe)
+
+
+def test_obstacle_cloud_max_range_strips_distant_clutter_only_in_viz_cloud():
+    msg = cloud([
+        (1.20, 0.00, 0.30, 20),  # inside 2.5m ROI -> kept in both
+        (4.50, 0.00, 0.30, 20),  # distant wall clutter > 2.5m -> stripped from obstacle_cloud, kept in filtered
+    ])
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.34,
+        obstacle_cloud_max_z=0.85,
+        obstacle_cloud_max_range=2.5,
+        return_diagnostics=True,
+        pack_clouds={'obstacle_cloud'},
+    )
+    assert out.width == 2
+    assert diag['obstacle_cloud'].width == 1

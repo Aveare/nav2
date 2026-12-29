@@ -120,10 +120,10 @@ controller_server:
       temperature: 0.25 #大幅降低：让 MPPI 更果断选最优轨迹，不在次优之间摇摆
       gamma: 0.015 #稍微提高正则化，减少激进抖动
       motion_model: "Omni" #控制器的运动模型。
-      visualize: false #是否可视化。
+      visualize: true #开启MPPI候选避障轨迹扇面可视化(/trajectories)
       reset_period: 1.0 # 避免短暂计算抖动频繁重置优化器
       TrajectoryVisualizer:
-        trajectory_step: 5 #是指在可视化轨迹时，每隔多少个轨迹点绘制一个点。
+        trajectory_step: 8 #从400条中抽取50条代表性避障轨迹呈现，清晰无遮挡且开销极低
         time_step: 3 #是指在可视化轨迹时，每隔多少个时间步长绘制一个点。
       critics: ["ConstraintCritic", "CostCritic", 
                 "GoalCritic", "PathFollowCritic", 

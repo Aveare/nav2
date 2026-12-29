@@ -19,6 +19,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
+from geometry_msgs.msg import Point, Twist
 from sensor_msgs.msg import PointCloud2, PointField
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -379,7 +380,7 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
                  near_halo_radius=0.65, near_halo_cell_size=0.06, near_halo_min_neighbors=8,
                  mid_edge_radius=3.0, mid_edge_cell_size=0.035, mid_edge_min_neighbors=0,
-                 obstacle_cloud_max_z=None,
+                 obstacle_cloud_max_z=None, obstacle_cloud_max_range=None,
                  return_layers=False, return_diagnostics=False, pack_clouds=None):
     """Filter robot self-returns, tilted floor leaks, and isolated outliers.
 
@@ -653,7 +654,10 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
         if 'obstacle_cloud' in want_set:
             obs_pub_mask = obstacle_mask
             if obstacle_cloud_max_z is not None:
-                obs_pub_mask = obstacle_mask & (base_flat[:, 2].reshape(obstacle_mask.shape) <= float(obstacle_cloud_max_z))
+                obs_pub_mask = obs_pub_mask & (base_flat[:, 2].reshape(obstacle_mask.shape) <= float(obstacle_cloud_max_z))
+            if obstacle_cloud_max_range is not None and float(obstacle_cloud_max_range) > 0.0:
+                r2_obs = (base_flat[:, 0] ** 2 + base_flat[:, 1] ** 2).reshape(obstacle_mask.shape)
+                obs_pub_mask = obs_pub_mask & (r2_obs <= float(obstacle_cloud_max_range) ** 2)
             diag['obstacle_cloud'] = _pack_cloud(msg, records, obs_pub_mask, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
         if 'remaining_self_cloud' in want_set:
             diag['remaining_self_cloud'] = _pack_cloud(msg, records, residual_mask.reshape(keep.shape), xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
@@ -704,6 +708,121 @@ def build_self_filter_markers(primitives, stamp):
     return arr
 
 
+def build_avoidance_overlay_markers(stamp, nearest_xyz, nearest_dist, cmd_vel, roi_radius=2.5):
+    """Build clean RViz2 HUD markers visualizing the real-time avoidance strategy in base_link."""
+    arr = MarkerArray()
+
+    def _circle_pts(rad, z=0.03, steps=48):
+        pts = []
+        for i in range(steps + 1):
+            a = 2.0 * math.pi * i / steps
+            pts.append(Point(x=rad * math.cos(a), y=rad * math.sin(a), z=z))
+        return pts
+
+    # 1. Translucent 650x650mm physical robot body pad
+    body = Marker()
+    body.header.frame_id = 'base_link'
+    body.header.stamp = stamp
+    body.ns = 'avoidance_hud'
+    body.id = 0
+    body.type = Marker.CUBE
+    body.action = Marker.ADD
+    body.pose.position.z = 0.02
+    body.pose.orientation.w = 1.0
+    body.scale.x, body.scale.y, body.scale.z = 0.65, 0.65, 0.02
+    body.color.r, body.color.g, body.color.b, body.color.a = 0.15, 0.75, 1.0, 0.22
+    arr.markers.append(body)
+
+    # 2. 460mm corner-sweep safety ring (exact 650x650mm circumscribed corner radius)
+    ring_c = Marker()
+    ring_c.header.frame_id = 'base_link'
+    ring_c.header.stamp = stamp
+    ring_c.ns = 'avoidance_hud'
+    ring_c.id = 1
+    ring_c.type = Marker.LINE_STRIP
+    ring_c.action = Marker.ADD
+    ring_c.pose.orientation.w = 1.0
+    ring_c.scale.x = 0.015
+    ring_c.color.r, ring_c.color.g, ring_c.color.b, ring_c.color.a = 1.0, 0.85, 0.15, 0.70
+    ring_c.points = _circle_pts(0.46, z=0.04, steps=48)
+    arr.markers.append(ring_c)
+
+    # 3. Active perception ROI boundary ring (2.5m)
+    if roi_radius > 0.5:
+        ring_roi = Marker()
+        ring_roi.header.frame_id = 'base_link'
+        ring_roi.header.stamp = stamp
+        ring_roi.ns = 'avoidance_hud'
+        ring_roi.id = 2
+        ring_roi.type = Marker.LINE_STRIP
+        ring_roi.action = Marker.ADD
+        ring_roi.pose.orientation.w = 1.0
+        ring_roi.scale.x = 0.018
+        ring_roi.color.r, ring_roi.color.g, ring_roi.color.b, ring_roi.color.a = 0.35, 0.85, 1.0, 0.45
+        ring_roi.points = _circle_pts(roi_radius, z=0.02, steps=64)
+        arr.markers.append(ring_roi)
+
+    # 4. Real-time avoidance velocity vector arrow (/cmd_vel)
+    vx, vy = float(cmd_vel[0]), float(cmd_vel[1])
+    spd = math.hypot(vx, vy)
+    arrow = Marker()
+    arrow.header.frame_id = 'base_link'
+    arrow.header.stamp = stamp
+    arrow.ns = 'avoidance_hud'
+    arrow.id = 3
+    arrow.type = Marker.ARROW
+    if spd >= 0.02:
+        arrow.action = Marker.ADD
+        arrow.points = [Point(x=0.0, y=0.0, z=0.12), Point(x=vx * 2.5, y=vy * 2.5, z=0.12)]
+        arrow.scale.x, arrow.scale.y, arrow.scale.z = 0.04, 0.09, 0.10
+        arrow.color.r, arrow.color.g, arrow.color.b, arrow.color.a = 0.10, 1.0, 0.35, 0.95
+    else:
+        arrow.action = Marker.DELETE
+    arr.markers.append(arrow)
+
+    # 5 & 6. Nearest obstacle clearance line + floating distance text
+    obs_line = Marker()
+    obs_line.header.frame_id = 'base_link'
+    obs_line.header.stamp = stamp
+    obs_line.ns = 'avoidance_hud'
+    obs_line.id = 4
+    obs_line.type = Marker.LINE_LIST
+    obs_txt = Marker()
+    obs_txt.header.frame_id = 'base_link'
+    obs_txt.header.stamp = stamp
+    obs_txt.ns = 'avoidance_hud'
+    obs_txt.id = 5
+    obs_txt.type = Marker.TEXT_VIEW_FACING
+    if nearest_xyz is not None and nearest_dist is not None and nearest_dist <= max(roi_radius, 0.5):
+        obs_line.action = Marker.ADD
+        obs_line.scale.x = 0.022
+        obs_line.points = [
+            Point(x=0.0, y=0.0, z=0.10),
+            Point(x=float(nearest_xyz[0]), y=float(nearest_xyz[1]), z=0.10),
+        ]
+        if nearest_dist < 0.55:
+            col = (1.0, 0.15, 0.15, 0.95)
+        elif nearest_dist < 0.85:
+            col = (1.0, 0.65, 0.05, 0.95)
+        else:
+            col = (0.20, 0.95, 0.45, 0.85)
+        obs_line.color.r, obs_line.color.g, obs_line.color.b, obs_line.color.a = col
+        obs_txt.action = Marker.ADD
+        obs_txt.pose.position.x = 0.55 * float(nearest_xyz[0])
+        obs_txt.pose.position.y = 0.55 * float(nearest_xyz[1])
+        obs_txt.pose.position.z = 0.35
+        obs_txt.pose.orientation.w = 1.0
+        obs_txt.scale.z = 0.16
+        obs_txt.color.r, obs_txt.color.g, obs_txt.color.b, obs_txt.color.a = col
+        obs_txt.text = f'{nearest_dist:.2f}m'
+    else:
+        obs_line.action = Marker.DELETE
+        obs_txt.action = Marker.DELETE
+    arr.markers.append(obs_line)
+    arr.markers.append(obs_txt)
+    return arr
+
+
 class RobotSelfFilter(Node):
     def __init__(self):
         super().__init__('robot_self_filter')
@@ -750,6 +869,7 @@ class RobotSelfFilter(Node):
         self.deskew_min_trans_m = float(self.declare_parameter('deskew_min_trans_m', 0.008).value)
         self.deskew_min_rot_rad = float(self.declare_parameter('deskew_min_rot_rad', 0.008).value)
         self.obstacle_cloud_max_z = float(self.declare_parameter('obstacle_cloud_max_z', 0.85).value)
+        self.obstacle_cloud_max_range = float(self.declare_parameter('obstacle_cloud_max_range', 2.5).value)
         self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)
         self.enable_motion_deskew = bool(self.declare_parameter('enable_motion_deskew', True).value)
         self.time_slice_count = max(1, int(self.declare_parameter('time_slice_count', 10).value))
@@ -780,8 +900,13 @@ class RobotSelfFilter(Node):
         self.debug_ground_pub = self.create_publisher(PointCloud2, '/debug/ground_points', 5)
         self.debug_obs_pub = self.create_publisher(PointCloud2, '/debug/obstacle_points', 5)
         self.debug_geom_pub = self.create_publisher(MarkerArray, '/debug/self_filter_geometry', 5)
+        self.debug_hud_pub = self.create_publisher(MarkerArray, '/debug/avoidance_overlay', 5)
         self.debug_stats_pub = self.create_publisher(String, '/debug/self_filter_stats', 5)
+        self.latest_cmd_vel = (0.0, 0.0, 0.0)
 
+        self.cmd_sub = self.create_subscription(
+            Twist, '/cmd_vel',
+            lambda m: setattr(self, 'latest_cmd_vel', (m.linear.x, m.linear.y, m.angular.z)), 10)
         self.subscription = self.create_subscription(
             PointCloud2, '/livox/lidar', self._enqueue_cloud, qos_profile_sensor_data)
         self.timer = self.create_timer(0.015, self.process)
@@ -975,6 +1100,7 @@ class RobotSelfFilter(Node):
                     mid_edge_cell_size=self.mid_edge_cell_size,
                     mid_edge_min_neighbors=self.mid_edge_min_neighbors,
                     obstacle_cloud_max_z=self.obstacle_cloud_max_z,
+                    obstacle_cloud_max_range=self.obstacle_cloud_max_range,
                     return_diagnostics=want_diag,
                     pack_clouds=pack_clouds,
                 )
@@ -1011,6 +1137,15 @@ class RobotSelfFilter(Node):
                         smsg = String()
                         smsg.data = json.dumps(stats)
                         self.debug_stats_pub.publish(smsg)
+                    if self.debug_hud_pub.get_subscription_count() > 0:
+                        zero_stamp = Time(seconds=0).to_msg()
+                        self.debug_hud_pub.publish(build_avoidance_overlay_markers(
+                            zero_stamp,
+                            stats.get('nearest_obstacle_base_xyz'),
+                            stats.get('nearest_obstacle_dist_m'),
+                            self.latest_cmd_vel,
+                            roi_radius=self.obstacle_cloud_max_range,
+                        ))
                     now_m = time.monotonic()
                     if now_m - self.last_stats_log_time >= 5.0:
                         self.last_stats_log_time = now_m
