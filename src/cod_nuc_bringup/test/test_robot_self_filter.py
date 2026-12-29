@@ -403,3 +403,19 @@ def test_obstacle_cloud_max_range_strips_distant_clutter_only_in_viz_cloud():
     )
     assert out.width == 2
     assert diag['obstacle_cloud'].width == 1
+
+
+def test_voxel_centroid_sharpen_reduces_surface_noise():
+    from robot_self_filter import voxel_centroid_sharpen
+    # 4 noisy measurements scattered around true wall x=1.004m inside one 12mm voxel [0.996, 1.008) -> snaps to exact centroid
+    pts = np.array([
+        [1.001, 0.002, 0.205],
+        [1.007, 0.004, 0.207],
+        [1.003, 0.006, 0.209],
+        [1.005, 0.008, 0.211],
+        [2.000, 0.000, 0.200],
+    ], dtype=np.float64)
+    out = voxel_centroid_sharpen(pts, leaf_size=0.012, min_points=1)
+    assert len(out) == 2
+    wall = out[np.argmin(np.abs(out[:, 0] - 1.0))]
+    assert math.isclose(wall[0], 1.004, abs_tol=1e-6)

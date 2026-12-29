@@ -92,7 +92,7 @@ controller_server:
       direct_approach_kp: 1.0 # 直接驱动禁用时不生效
       time_steps: 30 # 30 * 0.05 = 1.5 s 预测时域，降低CPU负载同时保持长视野
       model_dt: 0.05 # 与 20 Hz 控制周期一致
-      batch_size: 400 # 配合 consider_footprint=true 降低45%采样开销，确保20Hz零丢帧
+      batch_size: 500 # 加密25%采样轨迹提升近障绕行精度，配合5mm代价地图确保20Hz稳定
 
       vx_std: 0.20
       vy_std: 0.20
@@ -117,7 +117,7 @@ controller_server:
       iteration_count: 1
       prune_distance: 1.7 #高速下提前剪枝已通过的路径点
       transform_tolerance: 0.4
-      temperature: 0.25 #大幅降低：让 MPPI 更果断选最优轨迹，不在次优之间摇摆
+      temperature: 0.20 #更果断锁定最优无碰撞避障轨迹，减少犹豫摆动
       gamma: 0.015 #稍微提高正则化，减少激进抖动
       motion_model: "Omni" #控制器的运动模型。
       visualize: true #开启MPPI候选避障轨迹扇面可视化(/trajectories)
@@ -147,7 +147,7 @@ controller_server:
         critical_weight: 14.0 #紧贴碰撞边界保护权重，防止轮子擦碰且不误刹死
         consider_footprint: true #启用真实67x67cm方形轮组轮廓碰撞检测（覆盖四角轮子）
         collision_cost: 10000.0
-        collision_margin_distance: 0.03 #3cm动态缓冲
+        collision_margin_distance: 0.025 #2.5cm精准避障缓冲
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
@@ -198,12 +198,12 @@ local_costmap:
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 15.0 #紧凑清晰的代价衰减，近障流畅绕行不骤降速度
-        inflation_radius: 0.44 #覆盖650x650mm安全近障缓冲，避免过宽膨胀拖慢速度
+        cost_scaling_factor: 18.0 #紧凑清晰的代价衰减，窄缝精准穿行不误减速
+        inflation_radius: 0.42 #紧贴真实轮廓的精准近障缓冲
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.30     # 累积3帧非重复扫描，兼顾5mm轮廓完整度与抑制静止高斯尾部外扩
+        voxel_decay: 0.25     # 紧凑2.5帧衰减，运动避障零拖影、5mm边缘极锐利
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
         voxel_size: 0.005   # 5mm毫米级高精度三维体素：精确刻画细凳腿、墙角与低矮障碍轮廓
         track_unknown_space: true   #default space is unknown
@@ -229,7 +229,7 @@ local_costmap:
           obstacle_range: 2.2
           raytrace_range: 2.6
 
-          min_obstacle_height: 0.04     # 4cm以上全检，完整捕捉凳腿与低矮障碍边缘
+          min_obstacle_height: 0.035    # 3.5cm以上全检，精准捕捉低矮障碍/凳腿底部边缘
           max_obstacle_height: 0.75     # 仅投影机器人碰撞高度内障碍物
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest

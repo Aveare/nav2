@@ -199,15 +199,15 @@ Visualization Manager:
       Autocompute Intensity Bounds: true
       Channel Name: intensity
       Class: rviz_default_plugins/PointCloud2
-      Color: 255; 70; 0
+      Color: 255; 75; 0
       Color Transformer: FlatColor
-      Decay Time: 0.3
+      Decay Time: 0
       Enabled: true
       Name: 02c_ObstacleCloud
       Position Transformer: XYZ
       Selectable: false
-      Size (Pixels): 3
-      Size (m): 0.008
+      Size (Pixels): 2
+      Size (m): 0.005
       Style: Points
       Topic:
         Depth: 5

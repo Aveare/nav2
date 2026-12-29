@@ -266,6 +266,54 @@ def voxel_neighborhood_inliers(points_xyz, *, cell_size=0.05, min_neighbors=3):
     return result
 
 
+def voxel_centroid_sharpen(points_xyz, *, leaf_size=0.012, min_points=1):
+    """Average XYZ inside each 3D voxel to cut LiDAR range noise by sqrt(N) and snap surfaces to true edges."""
+    n = len(points_xyz)
+    if n == 0 or not math.isfinite(leaf_size) or leaf_size <= 0.0:
+        return points_xyz
+    idx = np.floor(points_xyz / leaf_size).astype(np.int64)
+    in_bounds = (np.abs(idx) < (1 << 19)).all(axis=1)
+    if not np.any(in_bounds):
+        return np.zeros((0, 3), dtype=np.float64)
+    pts_v = points_xyz[in_bounds]
+    idx_v = idx[in_bounds]
+    offset = 1 << 20
+    keys = ((idx_v[:, 0] + offset) << 42) | ((idx_v[:, 1] + offset) << 21) | (idx_v[:, 2] + offset)
+    order = np.argsort(keys)
+    sk = keys[order]
+    sp = pts_v[order]
+    starts = np.flatnonzero(np.r_[True, sk[1:] != sk[:-1]])
+    counts = np.diff(np.r_[starts, len(sk)])
+    sums = np.add.reduceat(sp, starts, axis=0)
+    means = sums / counts[:, None]
+    if min_points > 1:
+        means = means[counts >= min_points]
+    return means
+
+
+def _pack_xyz_cloud(header, xyz):
+    """Pack pure (N, 3) float32 XYZ PointCloud2."""
+    msg = PointCloud2()
+    msg.header = header
+    msg.height = 1
+    msg.width = int(len(xyz))
+    msg.fields = [
+        PointField(name='x', offset=0, datatype=PointField.FLOAT32, count=1),
+        PointField(name='y', offset=4, datatype=PointField.FLOAT32, count=1),
+        PointField(name='z', offset=8, datatype=PointField.FLOAT32, count=1),
+    ]
+    msg.is_bigendian = False
+    msg.point_step = 12
+    msg.row_step = msg.width * 12
+    raw = np.ascontiguousarray(xyz, dtype='<f4').tobytes() if msg.width else b''
+    if hasattr(msg, '_data'):
+        msg._data = array.array('B', raw)
+    else:
+        msg.data = raw
+    msg.is_dense = True
+    return msg
+
+
 def _pack_cloud(template, records, mask, xyz_override=None, xyz_offsets=None):
     output = PointCloud2()
     output.header = template.header
@@ -848,7 +896,7 @@ class RobotSelfFilter(Node):
         self.enable_livox_tag_filter = bool(self.declare_parameter('enable_livox_tag_filter', True).value)
         self.enable_ground_filter = bool(self.declare_parameter('enable_ground_filter', True).value)
         self.ground_distance_threshold = float(
-            self.declare_parameter('ground_distance_threshold', 0.042).value)
+            self.declare_parameter('ground_distance_threshold', 0.032).value)
         self.ground_max_tilt_deg = float(self.declare_parameter('ground_max_tilt_deg', 10.0).value)
         self.ground_min_inliers = int(self.declare_parameter('ground_min_inliers', 80).value)
         self.ground_clearing_max_z = float(
@@ -870,6 +918,9 @@ class RobotSelfFilter(Node):
         self.deskew_min_rot_rad = float(self.declare_parameter('deskew_min_rot_rad', 0.008).value)
         self.obstacle_cloud_max_z = float(self.declare_parameter('obstacle_cloud_max_z', 0.85).value)
         self.obstacle_cloud_max_range = float(self.declare_parameter('obstacle_cloud_max_range', 2.5).value)
+        self.obstacle_fusion_frames = max(1, int(self.declare_parameter('obstacle_fusion_frames', 3).value))
+        self.obstacle_sharpen_leaf_m = float(self.declare_parameter('obstacle_sharpen_leaf_m', 0.012).value)
+        self.obs_odom_history = deque(maxlen=self.obstacle_fusion_frames)
         self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)
         self.enable_motion_deskew = bool(self.declare_parameter('enable_motion_deskew', True).value)
         self.time_slice_count = max(1, int(self.declare_parameter('time_slice_count', 10).value))
@@ -909,7 +960,7 @@ class RobotSelfFilter(Node):
             lambda m: setattr(self, 'latest_cmd_vel', (m.linear.x, m.linear.y, m.angular.z)), 10)
         self.subscription = self.create_subscription(
             PointCloud2, '/livox/lidar', self._enqueue_cloud, qos_profile_sensor_data)
-        self.timer = self.create_timer(0.015, self.process)
+        self.timer = self.create_timer(0.005, self.process)
         self.marker_timer = self.create_timer(1.0, self.publish_geometry_markers)
         self.get_logger().info(
             f'RobotSelfFilter active: use_3d={self.use_3d_self_filter}, '
@@ -1117,10 +1168,32 @@ class RobotSelfFilter(Node):
                         if self.debug_ground_pub.get_subscription_count() > 0:
                             self.debug_ground_pub.publish(diag['ground_cloud'])
                     if 'obstacle_cloud' in diag:
+                        obs_msg_out = diag['obstacle_cloud']
+                        if self.obstacle_fusion_frames > 1 and obs_msg_out.width > 0:
+                            try:
+                                odom_from_sensor = self._lookup_matrix('odom', msg.header.frame_id, stamp)
+                                sensor_from_odom = np.linalg.inv(odom_from_sensor)
+                                raw_obs = np.frombuffer(obs_msg_out.data, dtype=np.uint8).reshape(
+                                    obs_msg_out.width, obs_msg_out.point_step)
+                                f_offs = {f.name: f.offset for f in obs_msg_out.fields}
+                                f_dt = '>f4' if obs_msg_out.is_bigendian else '<f4'
+                                s_xyz = np.column_stack([
+                                    np.ascontiguousarray(raw_obs[:, f_offs[ax]:f_offs[ax] + 4]).view(f_dt).ravel()
+                                    for ax in ('x', 'y', 'z')
+                                ]).astype(np.float64)
+                                o_xyz = s_xyz @ odom_from_sensor[:3, :3].T + odom_from_sensor[:3, 3]
+                                self.obs_odom_history.append(o_xyz)
+                                fused_o = np.vstack(list(self.obs_odom_history))
+                                sharpened_o = voxel_centroid_sharpen(
+                                    fused_o, leaf_size=self.obstacle_sharpen_leaf_m, min_points=1)
+                                sharpened_s = sharpened_o @ sensor_from_odom[:3, :3].T + sensor_from_odom[:3, 3]
+                                obs_msg_out = _pack_xyz_cloud(msg.header, sharpened_s)
+                            except TransformException:
+                                pass
                         if self.obstacle_pub.get_subscription_count() > 0:
-                            self.obstacle_pub.publish(diag['obstacle_cloud'])
+                            self.obstacle_pub.publish(obs_msg_out)
                         if self.debug_obs_pub.get_subscription_count() > 0:
-                            self.debug_obs_pub.publish(diag['obstacle_cloud'])
+                            self.debug_obs_pub.publish(obs_msg_out)
                     if 'self_cloud' in diag and self.debug_self_pub.get_subscription_count() > 0:
                         self.debug_self_pub.publish(diag['self_cloud'])
                     if 'remaining_self_cloud' in diag and self.debug_rem_self_pub.get_subscription_count() > 0:
