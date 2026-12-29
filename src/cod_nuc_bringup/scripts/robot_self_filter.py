@@ -37,15 +37,15 @@ DEFAULT_SELF_FILTER_PRIMITIVES = [
         'name': 'chassis_lower_box',
         'frame': 'base_link',
         'type': 'box',
-        'min': [-0.48, -0.45, -0.12],
-        'max': [0.46, 0.45, 0.30],
+        'min': [-0.46, -0.40, -0.10],
+        'max': [0.42, 0.40, 0.28],
     },
     {
         'name': 'turret_column_cyl',
         'frame': 'big_yaw_link',
         'type': 'cylinder',
         'center': [0.0, 0.0],
-        'radius': 0.42,
+        'radius': 0.38,
         'min_z': 0.22,
         'max_z': 0.75,
     },
@@ -53,17 +53,17 @@ DEFAULT_SELF_FILTER_PRIMITIVES = [
         'name': 'gimbal_barrel_box',
         'frame': 'big_yaw_link',
         'type': 'box',
-        'min': [-0.40, -0.24, 0.24],
-        'max': [0.50, 0.24, 0.62],
+        'min': [-0.38, -0.22, 0.24],
+        'max': [0.48, 0.22, 0.62],
     },
     {
         'name': 'lidar_mount_cyl',
         'frame': 'livox_frame',
         'type': 'cylinder',
         'center': [0.0, 0.0],
-        'radius': 0.25,
-        'min_z': -0.18,
-        'max_z': 0.28,
+        'radius': 0.24,
+        'min_z': -0.16,
+        'max_z': 0.26,
     },
 ]
 
@@ -139,7 +139,7 @@ def evaluate_self_primitives(sensor_xyz, frame_transforms, primitives):
 
 
 def estimate_ground_plane(points_xyz, *, min_z=-0.30, max_z=0.18, min_range_xy=0.45,
-                          distance_threshold=0.048, max_tilt_deg=10.0, min_inliers=80,
+                          distance_threshold=0.042, max_tilt_deg=10.0, min_inliers=80,
                           max_origin_z_abs=0.25, iterations=32):
     """Fit tilted floor plane a*x + b*y + c*z + d = 0 (c > 0) in base_link via RANSAC+SVD."""
     if len(points_xyz) < min_inliers:
@@ -357,12 +357,12 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  self_primitives=None, frame_transforms=None,
                  base_time_slices=None, deskew_slices=None,
                  combine_radius_and_footprint=False,
-                 nav_footprint_radius=0.31,
-                 enable_ground_filter=False, ground_distance_threshold=0.048,
+                 nav_footprint_radius=0.34,
+                 enable_ground_filter=False, ground_distance_threshold=0.042,
                  ground_max_tilt_deg=10.0, ground_min_inliers=80,
                  ground_clearing_max_z=-10.0, fallback_ground_plane=None,
-                 enable_outlier_filter=False, outlier_cell_size=0.04,
-                 outlier_min_neighbors=4, outlier_max_z=1.2, outlier_max_range=10.0,
+                 enable_outlier_filter=False, outlier_cell_size=0.045,
+                 outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
                  return_layers=False, return_diagnostics=False, pack_clouds=None):
     """Filter robot self-returns, tilted floor leaks, and isolated outliers.
 
@@ -643,7 +643,7 @@ class RobotSelfFilter(Node):
         self.combine_radius_and_footprint = bool(
             self.declare_parameter('combine_radius_and_footprint', False).value)
         self.nav_footprint_radius = float(
-            self.declare_parameter('nav_footprint_radius', 0.31).value)
+            self.declare_parameter('nav_footprint_radius', 0.34).value)
         prims_raw = self.declare_parameter(
             'self_filter_primitives',
             json.dumps(DEFAULT_SELF_FILTER_PRIMITIVES),
@@ -658,7 +658,7 @@ class RobotSelfFilter(Node):
         self.max_age = float(self.declare_parameter('max_sample_age', 0.3).value)
         self.enable_ground_filter = bool(self.declare_parameter('enable_ground_filter', True).value)
         self.ground_distance_threshold = float(
-            self.declare_parameter('ground_distance_threshold', 0.048).value)
+            self.declare_parameter('ground_distance_threshold', 0.042).value)
         self.ground_max_tilt_deg = float(self.declare_parameter('ground_max_tilt_deg', 10.0).value)
         self.ground_min_inliers = int(self.declare_parameter('ground_min_inliers', 80).value)
         self.ground_clearing_max_z = float(
@@ -666,8 +666,8 @@ class RobotSelfFilter(Node):
         self.ground_cache_ttl = float(self.declare_parameter('ground_cache_ttl', 2.0).value)
         self.enable_outlier_filter = bool(
             self.declare_parameter('enable_outlier_filter', True).value)
-        self.outlier_cell_size = float(self.declare_parameter('outlier_cell_size', 0.04).value)
-        self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 4).value)
+        self.outlier_cell_size = float(self.declare_parameter('outlier_cell_size', 0.045).value)
+        self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 3).value)
         self.outlier_max_z = float(self.declare_parameter('outlier_max_z', 1.2).value)
         self.outlier_max_range = float(self.declare_parameter('outlier_max_range', 10.0).value)
         self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)

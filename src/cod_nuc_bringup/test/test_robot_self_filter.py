@@ -196,16 +196,16 @@ def test_combine_radius_and_footprint_uses_union():
 
 def test_time_sliced_base_tf_compensates_intra_scan_yaw():
     from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
-    # Slice 0 at yaw=0 deg: point (-0.45, 0.0, 0.10) is inside chassis_lower_box [-0.48, 0.46] -> filtered!
-    # Slice 1 at yaw=90 deg: point (0.0, 0.45, 0.10) rotates to base (-0.45, 0.0, 0.10) -> ALSO filtered!
+    # Slice 0 at yaw=0 deg: point (-0.42, 0.0, 0.10) is inside chassis_lower_box [-0.44, 0.42] -> filtered!
+    # Slice 1 at yaw=90 deg: point (0.0, 0.42, 0.10) rotates to base (-0.42, 0.0, 0.10) -> ALSO filtered!
     # Slice 1 at yaw=90 deg: point (0.0, -0.55, 0.10) rotates to base (+0.55, 0.0, 0.10) -> KEPT!
     yaw90 = math.radians(90.0)
     m0 = np.eye(4)
     m1 = transform([0.0, 0.0, 0.0], [0.0, 0.0, math.sin(yaw90 / 2), math.cos(yaw90 / 2)])
-    msg = cloud([(-0.45, 0.0, 0.10, 1), (0.0, 0.45, 0.10, 2), (0.0, -0.55, 0.10, 3)])
+    msg = cloud([(-0.42, 0.0, 0.10, 1), (0.0, 0.42, 0.10, 2), (0.0, -0.55, 0.10, 3)])
     slices = [(m0, np.array([True, False, False])), (m1, np.array([False, True, True]))]
     out, diag = filter_cloud(
-        msg, m0, 0.36,
+        msg, m0, 0.34,
         self_primitives=DEFAULT_SELF_FILTER_PRIMITIVES,
         frame_transforms={'base_link': m0, 'big_yaw_link': np.eye(4), 'livox_frame': np.eye(4)},
         base_time_slices=slices,
@@ -279,16 +279,17 @@ def test_cached_ground_plane_fallback_prevents_moving_floor_dump():
 
 def test_front_corner_and_small_yaw_barrel_sweep_filtered():
     from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
-    # Front chassis corner at (+0.43, +0.40, 0.15), deck at (+0.40, 0.0, 0.27),
-    # deflected small-yaw barrel at (+0.38, +0.20, 0.42), plus real external obstacle at (+0.60, 0.0, 0.25)
+    # Front chassis corner at (+0.40, +0.38, 0.15), deck at (+0.38, 0.0, 0.26),
+    # deflected small-yaw barrel at (+0.36, +0.20, 0.42),
+    # PLUS near-wheel real obstacle at (+0.46, 0.0, 0.15) that MUST BE PRESERVED so wheels don't hit it!
     msg = cloud([
-        (0.43, 0.40, 0.15, 1),
-        (0.40, 0.00, 0.27, 2),
-        (0.38, 0.20, 0.42, 3),
-        (0.60, 0.00, 0.25, 4),
+        (0.40, 0.38, 0.15, 1),
+        (0.38, 0.00, 0.26, 2),
+        (0.36, 0.20, 0.42, 3),
+        (0.46, 0.00, 0.15, 4),
     ])
     out, diag = filter_cloud(
-        msg, np.eye(4), 0.31,
+        msg, np.eye(4), 0.34,
         self_primitives=DEFAULT_SELF_FILTER_PRIMITIVES,
         frame_transforms={'base_link': np.eye(4), 'big_yaw_link': np.eye(4), 'livox_frame': np.eye(4)},
         return_diagnostics=True,
@@ -296,4 +297,4 @@ def test_front_corner_and_small_yaw_barrel_sweep_filtered():
     assert out.width == 1
     assert diag['stats']['self_filtered_points'] == 3
     assert diag['stats']['residual_inside_nav_footprint'] == 0
-    assert diag['stats']['nearest_obstacle_dist_m'] == 0.60
+    assert diag['stats']['nearest_obstacle_dist_m'] == 0.46

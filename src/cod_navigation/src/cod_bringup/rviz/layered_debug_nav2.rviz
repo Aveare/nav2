@@ -270,8 +270,8 @@ Visualization Manager:
       Name: 05_UninflatedObstacles_3DVoxel
       Position Transformer: XYZ
       Selectable: false
-      Size (Pixels): 5
-      Size (m): 0.03
+      Size (Pixels): 4
+      Size (m): 0.02
       Style: Flat Squares
       Topic:
         Depth: 5
