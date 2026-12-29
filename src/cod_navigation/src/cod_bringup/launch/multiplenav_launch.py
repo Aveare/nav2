@@ -75,7 +75,7 @@ def generate_launch_description():
                 parameters=[{
                     'target_frame': 'base_link',
                     'transform_tolerance': 0.3,
-                    'min_height': 0.02,
+                    'min_height': 0.05,
                     'max_height': 0.75,
                     'angle_min': -3.1416,  # -M_PI/2
                     'angle_max': 3.1416,  # M_PI/2

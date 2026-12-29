@@ -28,42 +28,42 @@ from chassis_geometry import transform
 
 
 # Default 3D composite self-filter geometry calibrated to the physical Sentry robot:
-# - chassis_lower_box (base_link): lower chassis, wheels, armor plates, rear/corner bumpers
-# - turret_column_cyl (big_yaw_link): upper rotating turret column (rigidly tracks big_yaw)
-# - gimbal_barrel_box (big_yaw_link): narrow forward gun barrel & rear counterweight corridor
+# - chassis_lower_box (base_link): lower chassis, wheels, armor plates, front/rear corners & deck
+# - turret_column_cyl (big_yaw_link): upper rotating turret + small-yaw camera/barrel sweep
+# - gimbal_barrel_box (big_yaw_link): forward gun barrel tip & rear counterweight corridor
 # - lidar_mount_cyl (livox_frame): immediate optical-window & mounting bracket near-field dome
 DEFAULT_SELF_FILTER_PRIMITIVES = [
     {
         'name': 'chassis_lower_box',
         'frame': 'base_link',
         'type': 'box',
-        'min': [-0.48, -0.42, -0.08],
-        'max': [0.38, 0.42, 0.24],
+        'min': [-0.48, -0.45, -0.12],
+        'max': [0.46, 0.45, 0.30],
     },
     {
         'name': 'turret_column_cyl',
         'frame': 'big_yaw_link',
         'type': 'cylinder',
         'center': [0.0, 0.0],
-        'radius': 0.36,
-        'min_z': 0.20,
-        'max_z': 0.72,
+        'radius': 0.42,
+        'min_z': 0.22,
+        'max_z': 0.75,
     },
     {
         'name': 'gimbal_barrel_box',
         'frame': 'big_yaw_link',
         'type': 'box',
-        'min': [-0.36, -0.18, 0.24],
-        'max': [0.46, 0.18, 0.58],
+        'min': [-0.40, -0.24, 0.24],
+        'max': [0.50, 0.24, 0.62],
     },
     {
         'name': 'lidar_mount_cyl',
         'frame': 'livox_frame',
         'type': 'cylinder',
         'center': [0.0, 0.0],
-        'radius': 0.22,
-        'min_z': -0.15,
-        'max_z': 0.25,
+        'radius': 0.25,
+        'min_z': -0.18,
+        'max_z': 0.28,
     },
 ]
 
@@ -139,7 +139,7 @@ def evaluate_self_primitives(sensor_xyz, frame_transforms, primitives):
 
 
 def estimate_ground_plane(points_xyz, *, min_z=-0.30, max_z=0.18, min_range_xy=0.45,
-                          distance_threshold=0.035, max_tilt_deg=8.0, min_inliers=120,
+                          distance_threshold=0.048, max_tilt_deg=10.0, min_inliers=80,
                           max_origin_z_abs=0.25, iterations=32):
     """Fit tilted floor plane a*x + b*y + c*z + d = 0 (c > 0) in base_link via RANSAC+SVD."""
     if len(points_xyz) < min_inliers:
@@ -265,7 +265,7 @@ def voxel_neighborhood_inliers(points_xyz, *, cell_size=0.05, min_neighbors=3):
     return result
 
 
-def _pack_cloud(template, records, mask):
+def _pack_cloud(template, records, mask, xyz_override=None, xyz_offsets=None):
     output = PointCloud2()
     output.header = template.header
     output.height = 1
@@ -274,13 +274,33 @@ def _pack_cloud(template, records, mask):
     output.is_bigendian = template.is_bigendian
     output.point_step = template.point_step
     output.row_step = output.width * template.point_step
-    raw = records[mask].tobytes() if output.width else b''
+    if output.width:
+        kept = records[mask]
+        if xyz_override is not None and xyz_offsets is not None:
+            kept = kept.copy()
+            f_dt = '>f4' if template.is_bigendian else '<f4'
+            xyz_kept = xyz_override[mask.ravel()]
+            for ax, off in enumerate(xyz_offsets):
+                col = np.ascontiguousarray(xyz_kept[:, ax], dtype=f_dt)
+                kept[:, off:off + 4] = col.view(np.uint8).reshape(-1, 4)
+        raw = kept.tobytes()
+    else:
+        raw = b''
     if hasattr(output, '_data'):
         output._data = array.array('B', raw)
     else:
         output.data = raw
     output.is_dense = True
     return output
+
+
+def _is_valid_deskew_delta(mat, max_trans=0.5, max_rot_rad=0.8):
+    if mat.shape != (4, 4) or not np.isfinite(mat).all():
+        return False
+    if float(np.linalg.norm(mat[:3, 3])) > max_trans:
+        return False
+    cos_a = max(-1.0, min(1.0, 0.5 * (float(np.trace(mat[:3, :3])) - 1.0)))
+    return math.acos(cos_a) <= max_rot_rad
 
 
 def _extract_point_timestamps_ns(msg):
@@ -335,14 +355,14 @@ def _point_in_polygon_2d(x, y, polygon):
 
 def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  self_primitives=None, frame_transforms=None,
-                 base_time_slices=None,
+                 base_time_slices=None, deskew_slices=None,
                  combine_radius_and_footprint=False,
-                 nav_footprint_radius=0.36,
-                 enable_ground_filter=False, ground_distance_threshold=0.035,
-                 ground_max_tilt_deg=8.0, ground_min_inliers=120,
-                 ground_clearing_max_z=-10.0,
-                 enable_outlier_filter=False, outlier_cell_size=0.05,
-                 outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
+                 nav_footprint_radius=0.31,
+                 enable_ground_filter=False, ground_distance_threshold=0.048,
+                 ground_max_tilt_deg=10.0, ground_min_inliers=80,
+                 ground_clearing_max_z=-10.0, fallback_ground_plane=None,
+                 enable_outlier_filter=False, outlier_cell_size=0.04,
+                 outlier_min_neighbors=4, outlier_max_z=1.2, outlier_max_range=10.0,
                  return_layers=False, return_diagnostics=False, pack_clouds=None):
     """Filter robot self-returns, tilted floor leaks, and isolated outliers.
 
@@ -395,16 +415,21 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
         raise ValueError('invalid point cloud layout')
     fields = {field.name: field for field in msg.fields}
     axes = []
+    xyz_offsets = []
     for name in ('x', 'y', 'z'):
         field = fields.get(name)
         if (field is None or field.datatype != PointField.FLOAT32 or field.count != 1
                 or field.offset < 0 or field.offset + 4 > msg.point_step):
             raise ValueError('XYZ must be scalar FLOAT32 fields inside point_step')
+        xyz_offsets.append(field.offset)
         axes.append(np.ndarray(
             (msg.height, msg.width), dtype='>f4' if msg.is_bigendian else '<f4',
             buffer=msg.data, offset=field.offset, strides=(msg.row_step, msg.point_step)))
     xyz = np.stack(axes, axis=-1).astype(np.float64)
     xyz_flat = xyz.reshape(-1, 3)
+    xyz_out_flat = None
+    if deskew_slices:
+        xyz_out_flat = transform_points_sliced(xyz_flat, deskew_slices, np.eye(4, dtype=np.float64))
     if base_time_slices:
         base_flat_in = transform_points_sliced(xyz_flat, base_time_slices, matrix)
         base = base_flat_in.reshape(xyz.shape)
@@ -412,6 +437,8 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
         base = xyz @ matrix[:3, :3].T + matrix[:3, 3]
         base_flat_in = base.reshape(-1, 3)
     finite = np.isfinite(base).all(axis=-1)
+    if xyz_out_flat is not None:
+        finite &= np.isfinite(xyz_out_flat).all(axis=-1).reshape(finite.shape)
 
     if primitives:
         tf_map = dict(frame_transforms or {})
@@ -426,6 +453,17 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             is_self_flat |= evaluate_self_primitives(base_flat_in, {'base_link': np.eye(4)}, base_prims)
         if other_prims:
             is_self_flat |= evaluate_self_primitives(xyz_flat, tf_map, other_prims)
+        # Also guard post-deskew positions at t_ref so motion-compensated points can never land inside robot center.
+        if xyz_out_flat is not None:
+            base_post = xyz_out_flat @ matrix[:3, :3].T + matrix[:3, 3]
+            if base_prims:
+                is_self_flat |= evaluate_self_primitives(base_post, {'base_link': np.eye(4)}, base_prims)
+            if nav_footprint_radius > 0.0:
+                is_self_flat |= (
+                    ((base_post[:, 0] ** 2 + base_post[:, 1] ** 2) <= (nav_footprint_radius + 1e-6) ** 2)
+                    & (base_post[:, 2] >= -0.12)
+                    & (base_post[:, 2] <= 0.75)
+                )
         is_self = is_self_flat.reshape(finite.shape)
         if combine_radius_and_footprint:
             if polygon.size:
@@ -452,6 +490,8 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
     ground_mask = np.zeros_like(keep, dtype=bool)
     obstacle_mask = keep.copy()
     outlier_removed = 0
+    fitted_ground_plane = None
+    used_cached_ground = False
 
     if enable_ground_filter and np.any(keep):
         flat_keep = np.flatnonzero(keep.ravel())
@@ -462,6 +502,11 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             max_tilt_deg=ground_max_tilt_deg,
             min_inliers=ground_min_inliers,
         )
+        if plane is not None:
+            fitted_ground_plane = plane
+        elif fallback_ground_plane is not None:
+            plane = fallback_ground_plane
+            used_cached_ground = True
         if plane is not None:
             normal, d = plane
             signed_h = base_flat[flat_keep] @ normal + d
@@ -491,9 +536,12 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             keep.ravel()[rejected] = False
             obstacle_mask.ravel()[rejected] = False
 
-    filtered_msg = _pack_cloud(msg, records, keep)
+    filtered_msg = _pack_cloud(msg, records, keep, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
     if return_diagnostics:
-        base_flat = base.reshape(-1, 3)
+        base_flat = (
+            xyz_out_flat @ matrix[:3, :3].T + matrix[:3, 3]
+            if xyz_out_flat is not None else base.reshape(-1, 3)
+        )
         kept_flat = keep.ravel()
         nav_r2 = nav_footprint_radius ** 2
         residual_mask = (
@@ -517,6 +565,8 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
             'self_filtered_points': int(np.count_nonzero(self_mask)),
             'remaining_after_self_filter': int(np.count_nonzero(env_mask)),
             'ground_points': int(np.count_nonzero(ground_mask)),
+            'ground_used_cache': used_cached_ground,
+            'deskewed': xyz_out_flat is not None,
             'outlier_removed_points': outlier_removed,
             'final_output_points': int(np.count_nonzero(keep)),
             'residual_inside_nav_footprint': int(np.count_nonzero(residual_mask)),
@@ -526,23 +576,23 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
         want_set = set(pack_clouds) if pack_clouds is not None else {
             'self_cloud', 'env_cloud', 'ground_cloud', 'obstacle_cloud', 'remaining_self_cloud'
         }
-        diag = {'stats': stats}
+        diag = {'stats': stats, 'ground_plane': fitted_ground_plane}
         if 'self_cloud' in want_set:
             diag['self_cloud'] = _pack_cloud(msg, records, self_mask)
         if 'env_cloud' in want_set:
-            diag['env_cloud'] = _pack_cloud(msg, records, env_mask)
+            diag['env_cloud'] = _pack_cloud(msg, records, env_mask, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
         if 'ground_cloud' in want_set:
-            diag['ground_cloud'] = _pack_cloud(msg, records, ground_mask)
+            diag['ground_cloud'] = _pack_cloud(msg, records, ground_mask, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
         if 'obstacle_cloud' in want_set:
-            diag['obstacle_cloud'] = _pack_cloud(msg, records, obstacle_mask)
+            diag['obstacle_cloud'] = _pack_cloud(msg, records, obstacle_mask, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
         if 'remaining_self_cloud' in want_set:
-            diag['remaining_self_cloud'] = _pack_cloud(msg, records, residual_mask.reshape(keep.shape))
+            diag['remaining_self_cloud'] = _pack_cloud(msg, records, residual_mask.reshape(keep.shape), xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets)
         return filtered_msg, diag
     if return_layers:
         return (
             filtered_msg,
-            _pack_cloud(msg, records, ground_mask),
-            _pack_cloud(msg, records, obstacle_mask),
+            _pack_cloud(msg, records, ground_mask, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets),
+            _pack_cloud(msg, records, obstacle_mask, xyz_override=xyz_out_flat, xyz_offsets=xyz_offsets),
         )
     return filtered_msg
 
@@ -593,7 +643,7 @@ class RobotSelfFilter(Node):
         self.combine_radius_and_footprint = bool(
             self.declare_parameter('combine_radius_and_footprint', False).value)
         self.nav_footprint_radius = float(
-            self.declare_parameter('nav_footprint_radius', 0.36).value)
+            self.declare_parameter('nav_footprint_radius', 0.31).value)
         prims_raw = self.declare_parameter(
             'self_filter_primitives',
             json.dumps(DEFAULT_SELF_FILTER_PRIMITIVES),
@@ -608,19 +658,23 @@ class RobotSelfFilter(Node):
         self.max_age = float(self.declare_parameter('max_sample_age', 0.3).value)
         self.enable_ground_filter = bool(self.declare_parameter('enable_ground_filter', True).value)
         self.ground_distance_threshold = float(
-            self.declare_parameter('ground_distance_threshold', 0.035).value)
-        self.ground_max_tilt_deg = float(self.declare_parameter('ground_max_tilt_deg', 8.0).value)
-        self.ground_min_inliers = int(self.declare_parameter('ground_min_inliers', 120).value)
+            self.declare_parameter('ground_distance_threshold', 0.048).value)
+        self.ground_max_tilt_deg = float(self.declare_parameter('ground_max_tilt_deg', 10.0).value)
+        self.ground_min_inliers = int(self.declare_parameter('ground_min_inliers', 80).value)
         self.ground_clearing_max_z = float(
             self.declare_parameter('ground_clearing_max_z', -10.0).value)
+        self.ground_cache_ttl = float(self.declare_parameter('ground_cache_ttl', 2.0).value)
         self.enable_outlier_filter = bool(
             self.declare_parameter('enable_outlier_filter', True).value)
-        self.outlier_cell_size = float(self.declare_parameter('outlier_cell_size', 0.05).value)
-        self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 3).value)
+        self.outlier_cell_size = float(self.declare_parameter('outlier_cell_size', 0.04).value)
+        self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 4).value)
         self.outlier_max_z = float(self.declare_parameter('outlier_max_z', 1.2).value)
         self.outlier_max_range = float(self.declare_parameter('outlier_max_range', 10.0).value)
         self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)
+        self.enable_motion_deskew = bool(self.declare_parameter('enable_motion_deskew', True).value)
         self.time_slice_count = max(1, int(self.declare_parameter('time_slice_count', 4).value))
+        self.cached_ground_plane = None
+        self.cached_ground_time = 0.0
 
         if not math.isfinite(self.radius) or self.radius < 0:
             raise ValueError('radius must be finite and nonnegative')
@@ -697,33 +751,83 @@ class RobotSelfFilter(Node):
                 self.get_logger().warning('Waiting for cloud-time base_link/big_yaw_link TF', throttle_duration_sec=5.0)
                 return
 
+            pts_ts = None
+            if (self.enable_time_slice_tf or self.enable_motion_deskew) and self.time_slice_count > 1:
+                pts_ts = _extract_point_timestamps_ns(msg)
+                if pts_ts is not None:
+                    # Wait briefly for scan-end TF if cloud is still fresh so later slices don't fall back to stale t_min.
+                    t_end_ns = int(pts_ts.max())
+                    if age < max(0.14, self.max_age - 0.06):
+                        if not self.buffer.can_transform('base_link', msg.header.frame_id, Time(nanoseconds=t_end_ns)):
+                            return
+
             self.pending.popleft()
             t0 = time.perf_counter()
             base_time_slices = None
+            deskew_slices = None
             slices_used = 1
-            if self.enable_time_slice_tf and self.time_slice_count > 1:
-                pts_ts = _extract_point_timestamps_ns(msg)
-                if pts_ts is not None:
-                    t_min = float(pts_ts.min())
-                    t_max = float(pts_ts.max())
-                    edges = np.linspace(t_min, t_max, self.time_slice_count + 1)
-                    built_slices = []
-                    for i in range(self.time_slice_count):
-                        if i < self.time_slice_count - 1:
-                            sl_mask = (pts_ts >= edges[i]) & (pts_ts < edges[i + 1])
-                        else:
-                            sl_mask = (pts_ts >= edges[i]) & (pts_ts <= edges[i + 1])
-                        if not np.any(sl_mask):
-                            continue
-                        mid_ns = int(0.5 * (edges[i] + edges[i + 1]))
+            if pts_ts is not None:
+                t_min = float(pts_ts.min())
+                t_max = float(pts_ts.max())
+                edges = np.linspace(t_min, t_max, self.time_slice_count + 1)
+                built_base_slices = []
+                built_deskew_slices = []
+                odom_ref_inv = None
+                if self.enable_motion_deskew:
+                    try:
+                        odom_ref = self._lookup_matrix('odom', msg.header.frame_id, stamp)
+                        odom_ref_inv = np.linalg.inv(odom_ref)
+                    except TransformException:
+                        odom_ref_inv = None
+                latest_base_mat = None
+                latest_odom_mat = None
+                for i in range(self.time_slice_count):
+                    if i < self.time_slice_count - 1:
+                        sl_mask = (pts_ts >= edges[i]) & (pts_ts < edges[i + 1])
+                    else:
+                        sl_mask = (pts_ts >= edges[i]) & (pts_ts <= edges[i + 1])
+                    if not np.any(sl_mask):
+                        continue
+                    mid_ns = int(0.5 * (edges[i] + edges[i + 1]))
+                    mid_time = Time(nanoseconds=mid_ns)
+                    try:
+                        sl_mat = self._lookup_matrix('base_link', msg.header.frame_id, mid_time)
+                    except TransformException:
+                        if latest_base_mat is None:
+                            try:
+                                latest_base_mat = self._lookup_matrix('base_link', msg.header.frame_id, Time(seconds=0))
+                            except TransformException:
+                                latest_base_mat = base_mat
+                        sl_mat = latest_base_mat
+                    built_base_slices.append((sl_mat, sl_mask))
+                    if odom_ref_inv is not None:
                         try:
-                            sl_mat = self._lookup_matrix('base_link', msg.header.frame_id, Time(nanoseconds=mid_ns))
+                            odom_sl = self._lookup_matrix('odom', msg.header.frame_id, mid_time)
                         except TransformException:
-                            sl_mat = base_mat
-                        built_slices.append((sl_mat, sl_mask))
-                    if len(built_slices) > 1:
-                        base_time_slices = built_slices
-                        slices_used = len(built_slices)
+                            if latest_odom_mat is None:
+                                try:
+                                    latest_odom_mat = self._lookup_matrix('odom', msg.header.frame_id, Time(seconds=0))
+                                except TransformException:
+                                    latest_odom_mat = None
+                            odom_sl = latest_odom_mat
+                        if odom_sl is not None:
+                            delta = odom_ref_inv @ odom_sl
+                            if _is_valid_deskew_delta(delta):
+                                built_deskew_slices.append((delta, sl_mask))
+                            else:
+                                built_deskew_slices.append((np.eye(4, dtype=np.float64), sl_mask))
+                if self.enable_time_slice_tf and len(built_base_slices) > 1:
+                    base_time_slices = built_base_slices
+                    slices_used = len(built_base_slices)
+                if self.enable_motion_deskew and len(built_deskew_slices) == len(built_base_slices) and len(built_deskew_slices) > 1:
+                    deskew_slices = built_deskew_slices
+
+            now_m = time.monotonic()
+            fallback_plane = (
+                self.cached_ground_plane
+                if (self.cached_ground_plane is not None and (now_m - self.cached_ground_time) <= self.ground_cache_ttl)
+                else None
+            )
 
             pack_clouds = set()
             if self.ground_pub.get_subscription_count() > 0 or self.debug_ground_pub.get_subscription_count() > 0:
@@ -739,8 +843,9 @@ class RobotSelfFilter(Node):
 
             want_diag = (
                 bool(pack_clouds)
+                or self.enable_ground_filter
                 or self.debug_stats_pub.get_subscription_count() > 0
-                or (time.monotonic() - self.last_stats_log_time >= 5.0)
+                or (now_m - self.last_stats_log_time >= 5.0)
             )
             try:
                 result = filter_cloud(
@@ -748,6 +853,7 @@ class RobotSelfFilter(Node):
                     self_primitives=self.self_primitives,
                     frame_transforms=frame_transforms,
                     base_time_slices=base_time_slices,
+                    deskew_slices=deskew_slices,
                     combine_radius_and_footprint=self.combine_radius_and_footprint,
                     nav_footprint_radius=self.nav_footprint_radius,
                     enable_ground_filter=self.enable_ground_filter,
@@ -755,6 +861,7 @@ class RobotSelfFilter(Node):
                     ground_max_tilt_deg=self.ground_max_tilt_deg,
                     ground_min_inliers=self.ground_min_inliers,
                     ground_clearing_max_z=self.ground_clearing_max_z,
+                    fallback_ground_plane=fallback_plane,
                     enable_outlier_filter=self.enable_outlier_filter,
                     outlier_cell_size=self.outlier_cell_size,
                     outlier_min_neighbors=self.outlier_min_neighbors,
@@ -766,6 +873,9 @@ class RobotSelfFilter(Node):
                 proc_ms = (time.perf_counter() - t0) * 1000.0
                 if want_diag:
                     filtered_msg, diag = result
+                    if diag.get('ground_plane') is not None:
+                        self.cached_ground_plane = diag['ground_plane']
+                        self.cached_ground_time = time.monotonic()
                     self.publisher.publish(filtered_msg)
                     if 'ground_cloud' in diag:
                         if self.ground_pub.get_subscription_count() > 0:

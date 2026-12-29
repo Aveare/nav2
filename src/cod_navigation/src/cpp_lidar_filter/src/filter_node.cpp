@@ -27,12 +27,12 @@ public:
     this->declare_parameter("ground_topic", "/livox/ground_cloud");
     this->declare_parameter("obstacle_topic", "/livox/obstacle_cloud");
     // 裁剪参数 (CropBox)
-    this->declare_parameter("min_x", -0.35);
-    this->declare_parameter("max_x", 0.35);
-    this->declare_parameter("min_y", -0.35);
-    this->declare_parameter("max_y", 0.35);
-    this->declare_parameter("min_z", -0.10);
-    this->declare_parameter("max_z", 0.44);
+    this->declare_parameter("min_x", -0.46);
+    this->declare_parameter("max_x", 0.46);
+    this->declare_parameter("min_y", -0.45);
+    this->declare_parameter("max_y", 0.45);
+    this->declare_parameter("min_z", -0.12);
+    this->declare_parameter("max_z", 0.48);
     this->declare_parameter("negative", true); // true = 挖掉中间车身
     // 精细降采样参数 (0.02 m 保留细节同时抑制重复冗余点)
     this->declare_parameter("enable_voxel_downsample", true);
@@ -41,14 +41,14 @@ public:
     this->declare_parameter("enable_ground_filter", true);
     this->declare_parameter("ground_sensor_inverted", true);
     this->declare_parameter("sensor_height", 0.474);
-    this->declare_parameter("ground_distance_threshold", 0.035);
-    this->declare_parameter("ground_max_tilt_deg", 8.0);
-    this->declare_parameter("ground_min_inliers", 120);
+    this->declare_parameter("ground_distance_threshold", 0.048);
+    this->declare_parameter("ground_max_tilt_deg", 10.0);
+    this->declare_parameter("ground_min_inliers", 80);
     this->declare_parameter("ground_clearing_max_z", -10.0);
     // 孤立飞点/反光噪点滤波 (RadiusOutlierRemoval)
     this->declare_parameter("enable_radius_outlier_filter", true);
     this->declare_parameter("outlier_radius", 0.08);
-    this->declare_parameter("outlier_min_neighbors", 3);
+    this->declare_parameter("outlier_min_neighbors", 4);
 
     std::string input_topic = this->get_parameter("input_topic").as_string();
     std::string output_topic = this->get_parameter("output_topic").as_string();

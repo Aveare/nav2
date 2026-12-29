@@ -196,7 +196,7 @@ def test_combine_radius_and_footprint_uses_union():
 
 def test_time_sliced_base_tf_compensates_intra_scan_yaw():
     from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
-    # Slice 0 at yaw=0 deg: point (-0.45, 0.0, 0.10) is inside chassis_lower_box [-0.48, 0.38] -> filtered!
+    # Slice 0 at yaw=0 deg: point (-0.45, 0.0, 0.10) is inside chassis_lower_box [-0.48, 0.46] -> filtered!
     # Slice 1 at yaw=90 deg: point (0.0, 0.45, 0.10) rotates to base (-0.45, 0.0, 0.10) -> ALSO filtered!
     # Slice 1 at yaw=90 deg: point (0.0, -0.55, 0.10) rotates to base (+0.55, 0.0, 0.10) -> KEPT!
     yaw90 = math.radians(90.0)
@@ -215,3 +215,85 @@ def test_time_sliced_base_tf_compensates_intra_scan_yaw():
     assert diag['stats']['self_filtered_points'] == 2
     assert diag['stats']['residual_inside_nav_footprint'] == 0
     assert diag['stats']['nearest_obstacle_dist_m'] == 0.55
+
+
+def test_motion_deskew_corrects_intra_scan_smear_and_blocks_center_leak():
+    from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
+    # Simulate robot rotating +10 deg and translating +0.05m in X during the 100ms scan:
+    # A real static wall point at (2.0, 0.0, 0.30) in t_ref frame appears shifted in slice 1;
+    # deskew_slices maps slice 1 back to t_ref so output XYZ lands at (2.0, 0.0, 0.30) with zero smear!
+    # Meanwhile a moving-corner point that deskews into r<=0.31m is blocked by the post-deskew guard.
+    ang = math.radians(10.0)
+    delta = transform([0.05, 0.0, 0.0], [0.0, 0.0, math.sin(ang / 2), math.cos(ang / 2)])
+    inv_delta = np.linalg.inv(delta)
+    p_wall_ref = np.array([2.0, 0.0, 0.30])
+    p_wall_s1 = p_wall_ref @ inv_delta[:3, :3].T + inv_delta[:3, 3]
+    # Point slightly outside box in s1 but deskews into robot center (0.10, 0.0, 0.30)
+    p_leak_s1 = np.array([0.10, 0.0, 0.30]) @ inv_delta[:3, :3].T + inv_delta[:3, 3]
+    msg = cloud([
+        (2.0, 0.0, 0.30, 11),
+        (float(p_wall_s1[0]), float(p_wall_s1[1]), float(p_wall_s1[2]), 22),
+        (float(p_leak_s1[0]), float(p_leak_s1[1]), float(p_leak_s1[2]), 33),
+    ])
+    deskew = [
+        (np.eye(4), np.array([True, False, False])),
+        (delta, np.array([False, True, True])),
+    ]
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.31,
+        self_primitives=DEFAULT_SELF_FILTER_PRIMITIVES,
+        frame_transforms={'base_link': np.eye(4), 'big_yaw_link': np.eye(4), 'livox_frame': np.eye(4)},
+        deskew_slices=deskew,
+        nav_footprint_radius=0.31,
+        return_diagnostics=True,
+    )
+    assert out.width == 2
+    assert diag['stats']['deskewed'] is True
+    assert diag['stats']['residual_inside_nav_footprint'] == 0
+    pts_out = [struct.unpack_from('<fffI', out.data, i * 16) for i in range(out.width)]
+    for x, y, z, _ in pts_out:
+        assert math.isclose(x, 2.0, abs_tol=1e-4)
+        assert math.isclose(y, 0.0, abs_tol=1e-4)
+        assert math.isclose(z, 0.30, abs_tol=1e-4)
+    assert [p[3] for p in pts_out] == [11, 22]
+
+
+def test_cached_ground_plane_fallback_prevents_moving_floor_dump():
+    # Sparse moving frame has too few floor points (< ground_min_inliers=80) for RANSAC,
+    # so fallback_ground_plane must still remove the floor points while preserving the obstacle!
+    floor_pts = [(1.0 + 0.1 * i, 0.0, -0.02, 1) for i in range(10)]
+    obs_pts = [(1.5, 0.0, 0.25, 2), (1.5, 0.02, 0.27, 3)]
+    msg = cloud(floor_pts + obs_pts)
+    cached_plane = (np.array([0.0, 0.0, 1.0]), 0.02)  # z = -0.02 floor plane
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.31,
+        enable_ground_filter=True,
+        ground_min_inliers=80,
+        fallback_ground_plane=cached_plane,
+        return_diagnostics=True,
+    )
+    assert diag['stats']['ground_used_cache'] is True
+    assert diag['stats']['ground_points'] == len(floor_pts)
+    assert out.width == len(obs_pts)
+
+
+def test_front_corner_and_small_yaw_barrel_sweep_filtered():
+    from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
+    # Front chassis corner at (+0.43, +0.40, 0.15), deck at (+0.40, 0.0, 0.27),
+    # deflected small-yaw barrel at (+0.38, +0.20, 0.42), plus real external obstacle at (+0.60, 0.0, 0.25)
+    msg = cloud([
+        (0.43, 0.40, 0.15, 1),
+        (0.40, 0.00, 0.27, 2),
+        (0.38, 0.20, 0.42, 3),
+        (0.60, 0.00, 0.25, 4),
+    ])
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.31,
+        self_primitives=DEFAULT_SELF_FILTER_PRIMITIVES,
+        frame_transforms={'base_link': np.eye(4), 'big_yaw_link': np.eye(4), 'livox_frame': np.eye(4)},
+        return_diagnostics=True,
+    )
+    assert out.width == 1
+    assert diag['stats']['self_filtered_points'] == 3
+    assert diag['stats']['residual_inside_nav_footprint'] == 0
+    assert diag['stats']['nearest_obstacle_dist_m'] == 0.60

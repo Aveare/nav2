@@ -75,7 +75,7 @@ Visualization Manager:
       Use Fixed Frame: true
       Value: false
     - Class: rviz_default_plugins/MarkerArray
-      Enabled: true
+      Enabled: false
       Name: D3_SelfFilterModel_Yellow
       Namespaces: {}
       Topic:
@@ -84,7 +84,7 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /debug/self_filter_geometry
-      Value: true
+      Value: false
     - Alpha: 0.95
       Autocompute Intensity Bounds: true
       Channel Name: intensity
