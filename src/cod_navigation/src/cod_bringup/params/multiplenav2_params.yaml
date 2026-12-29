@@ -288,18 +288,18 @@ global_costmap:
         enable: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 18.0 #与local_costmap协调，加快外围衰减
-        inflation_radius: 0.38 #略宽于局部2cm，引导全局路径居中且不封闭窄通道
+        cost_scaling_factor: 6.0 #柔和势场梯度，引导全局路径居中且护住轮角
+        inflation_radius: 0.65 #覆盖650x650mm方形外接圆并留居中余量
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.55     # 配合去畸变累积5-6帧，细结构清晰无拖影
+        voxel_decay: 0.35     # 配合去畸变累积3-4帧，减少静止极值外扩且无拖影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.025   #meters
+        voxel_size: 0.015   # 15mm高精度全局三维体素
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
         max_obstacle_height: 0.75    #meters
-        mark_threshold: 1      # 至少2个垂直体素(>=5cm)才标致死，抑制倾斜薄地面与孤立飞点
+        mark_threshold: 0      # 与local_costmap同步，消除局部可见但全局失明盲区
         update_footprint_enabled: true
         combination_method: 0      # 0=override：实测空闲射线可覆盖陈旧静态地图残留占用，未观测区保留静态墙体
         obstacle_range: 5.0    #meters
