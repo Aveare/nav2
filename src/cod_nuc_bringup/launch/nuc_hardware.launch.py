@@ -51,10 +51,10 @@ def setup(context):
         Node(package='pointcloud_to_laserscan', executable='pointcloud_to_laserscan_node',
              name='pointcloud_to_laserscan', output='screen',
              remappings=[('cloud_in', '/livox/lidar_filtered'), ('scan', '/scan')], parameters=[{
-                 'target_frame': 'base_link', 'transform_tolerance': 0.2,
-                 'min_height': 0.15, 'max_height': 0.70, 'scan_time': 0.1,
+                 'target_frame': 'base_link', 'transform_tolerance': 0.3,
+                 'min_height': 0.05, 'max_height': 0.75, 'scan_time': 0.1,
                  'angle_min': -3.141592653589793, 'angle_max': 3.141592653589793,
-                 'angle_increment': 0.004363323129986, 'range_min': 0.0,
+                 'angle_increment': 0.002181661564993, 'range_min': 0.0,
                  'range_max': 20.0, 'use_inf': True, 'use_sim_time': False}]),
     ]
     if enabled('start_lidar'):
@@ -109,7 +109,8 @@ def setup(context):
     if enabled('start_serial'):
         nodes.append(Node(package='cod_nuc_bringup', executable='sentry_usb_bridge.py', output='screen',
                           parameters=[{'port': value('serial_port'), 'enable_drive': enabled('enable_drive'),
-                                       'enable_autoaim': enabled('enable_autoaim')}]))
+                                       'enable_autoaim': enabled('enable_autoaim'),
+                                       'cmd_yaw_offset_deg': float(value('cmd_yaw_offset_deg', '45.0'))}]))
     if enabled('start_async_workflow', 'false'):
         nodes.append(Node(package='cod_nuc_bringup', executable='sentry_async_workflow.py', output='screen',
                           parameters=[{'waypoints_file': value('waypoints_file', ''),
@@ -127,6 +128,7 @@ def generate_launch_description():
         DeclareLaunchArgument('serial_port', default_value='auto'),
         DeclareLaunchArgument('enable_drive', default_value='false'),
         DeclareLaunchArgument('enable_autoaim', default_value='false'),
+        DeclareLaunchArgument('cmd_yaw_offset_deg', default_value='45.0'),
         DeclareLaunchArgument('start_async_workflow', default_value='false'),
         DeclareLaunchArgument('auto_patrol', default_value='false'),
         DeclareLaunchArgument('waypoints_file', default_value=''),

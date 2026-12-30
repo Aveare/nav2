@@ -52,11 +52,11 @@ def generate_launch_description():
                 parameters=[{
                     'input_topic': '/livox/lidar',
                     'output_topic': '/livox/lidar_filtered',
-                    'min_x': -0.2, 'max_x': 0.2,
-                    'min_y': -0.2, 'max_y': 0.4,
-                    'min_z': -0.1, 'max_z': 0.2,
+                    'min_x': -0.35, 'max_x': 0.35,
+                    'min_y': -0.35, 'max_y': 0.35,
+                    'min_z': -0.10, 'max_z': 0.44,
                     'negative': True,   # 挖掉车身
-                    'leaf_size': 0.05   # 降采样
+                    'leaf_size': 0.02   # 高密度点云保留细节
                 }]
             ),
             Node(
@@ -70,18 +70,18 @@ def generate_launch_description():
             ),
             Node(
                 package='pointcloud_to_laserscan', executable='pointcloud_to_laserscan_node',
-                remappings=[('cloud_in',  '/livox/lidar'),
+                remappings=[('cloud_in',  '/livox/lidar_filtered'),
                             ('scan', '/scan')],
                 parameters=[{
                     'target_frame': 'base_link',
-                    'transform_tolerance': 0.5,
-                    'min_height': 0.1,
-                    'max_height': 1.00,
+                    'transform_tolerance': 0.3,
+                    'min_height': 0.05,
+                    'max_height': 0.75,
                     'angle_min': -3.1416,  # -M_PI/2
                     'angle_max': 3.1416,  # M_PI/2
-                    'angle_increment': 0.0087,  # M_PI/360.0
-                    'scan_time': 0.3333,
-                    'range_min': 0.5,
+                    'angle_increment': 0.00436,  # 0.25 deg 高角分辨率
+                    'scan_time': 0.1,
+                    'range_min': 0.0,
                     'range_max': 20.0,
                     'use_inf': True,
                     'inf_epsilon': 1.0

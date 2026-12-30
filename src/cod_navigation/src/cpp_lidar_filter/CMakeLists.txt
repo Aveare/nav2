@@ -12,7 +12,7 @@ find_package(sensor_msgs REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(pcl_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
-find_package(PCL REQUIRED COMPONENTS common io filters)
+find_package(PCL REQUIRED COMPONENTS common io filters segmentation kdtree search)
 
 add_executable(lidar_filter_node src/filter_node.cpp)
 ament_target_dependencies(lidar_filter_node

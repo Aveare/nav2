@@ -75,7 +75,7 @@
 
 /* ---------------- 小 yaw(GM6020,相对精瞄) ---------------- */
 
-#define SENTRY_SMALL_YAW_ENABLE 1u /* [移植/待实测] RM_shaobin2，控制器使用 rad/rad/s/Nm */
+#define SENTRY_SMALL_YAW_ENABLE 0u /* [安全诊断] 临时停用小 yaw 出力，仅上报编码器角度 */
 #define SENTRY_SMALL_YAW_LIMIT_DEG 125.0f /* [实测 2026-11-23] 手转机械行程 ±136°,留 11° 余量 */
 #define SENTRY_SMALL_YAW_LIMIT_MARGIN_DEG 10.0f /* [理论] 控制目标再内缩 10° */
 #define SENTRY_SMALL_YAW_FINE_DEG 10.0f /* 仅历史分配算法测试使用，正常控制不再分配世界目标 */
@@ -260,13 +260,13 @@
 
 /* ---------------- 自瞄接入(左中挡 / 键鼠 Shift) ---------------- */
 
-#define SENTRY_AUTO_AIM_ENABLE 1u
+#define SENTRY_AUTO_AIM_ENABLE 0u
 /* [配置] 1=左中挡或键鼠 Shift 进入自瞄;0=左中挡保持普通遥控(旧行为)。 */
 #define SENTRY_AUTO_AIM_PITCH_ENABLE 0u
 /* [安全 2026-11-28] 0=pitch 恒为手动。自瞄绝对角把"上电零位"当作相对平台 0° 俯仰,而上电零位
  * 是任意位置,未标定前视觉目标会把 pitch 直接推到软限位;大 yaw 自瞄不受影响。
  * 标定"上电零位对应的枪管世界 pitch"后再改回 1。 */
-#define SENTRY_AUTO_AIM_FIRE_ENABLE 1u
+#define SENTRY_AUTO_AIM_FIRE_ENABLE 0u
 /* [配置] 1=自瞄有效且视觉 shoot!=0 时按战术档位连发;0=只瞄不打。 */
 #define SENTRY_AUTO_AIM_HOLD_MS 300.0f
 /* [理论] 目标断帧后保持上一世界目标的时长,ms;超时退回普通回正。 */

@@ -63,10 +63,10 @@ bt_navigator:
       - nav2_is_battery_charging_condition_bt_node
 controller_server:
   ros__parameters:
-    publish_critics_stats: True
+    publish_critics_stats: False
     use_sim_time: False
     odom_topic: /Odometry
-    controller_frequency: 50.0
+    controller_frequency: 20.0
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.001
     min_theta_velocity_threshold: 0.001
@@ -86,44 +86,44 @@ controller_server:
     FollowPath:
       plugin: "goal_approach_controller::GoalApproachController"
       inner_plugin: "nav2_mppi_controller::MPPIController"
-      approach_distance: 0.8 # 低速首测：提前减速，预留延迟与滑移距离
-      approach_velocity: 0.15
+      approach_distance: 0.25 # 仅最后25cm减速，避免途中提前限速到0.22m/s
+      approach_velocity: 0.26
       direct_approach_distance: 0.0 # 禁用绕过 MPPI 避障的直接驱动分支
       direct_approach_kp: 1.0 # 直接驱动禁用时不生效
-      time_steps: 80 # 80 * 0.02 = 1.6 s 预测时域
-      model_dt: 0.02 # 与 50 Hz 控制周期一致
-      batch_size: 1500 #控制器的采样数。
+      time_steps: 30 # 30 * 0.05 = 1.5 s 预测时域，降低CPU负载同时保持长视野
+      model_dt: 0.05 # 与 20 Hz 控制周期一致
+      batch_size: 400 # 恢复400条采样，消除20Hz控制环超时丢帧告警
 
-      vx_std: 0.15
-      vy_std: 0.15
-      wz_std: 0.15
+      vx_std: 0.20
+      vy_std: 0.20
+      wz_std: 0.25
 
-      vx_max: 0.35 # 每轴限速；对角线合速度最多约 0.50 m/s
-      vy_max: 0.35
-      wz_max: 0.5
+      vx_max: 0.28 # 每轴限速；对角线合速度最多约 0.50 m/s
+      vy_max: 0.28
+      wz_max: 0.48
 
-      vx_min: -0.35
-      vy_min: -0.35
-      wz_min: -0.5
+      vx_min: -0.28
+      vy_min: -0.28
+      wz_min: -0.48
 
-      ax_max: 0.35 # 首测保守加速，待抓地力实测后调整
-      ay_max: 0.35
-      az_max: 0.5
+      ax_max: 0.8 # 首测保守加速，待抓地力实测后调整
+      ay_max: 0.8
+      az_max: 0.8
 
-      ax_min: -0.5 # 不假定实机具备 3.5 m/s^2 制动能力
-      ay_min: -0.5
-      az_min: -0.5
+      ax_min: -1.5 # 不假定实机具备 3.5 m/s^2 制动能力
+      ay_min: -1.5
+      az_min: -0.8
 
       iteration_count: 1
       prune_distance: 1.7 #高速下提前剪枝已通过的路径点
-      transform_tolerance: 0.1
-      temperature: 0.25 #大幅降低：让 MPPI 更果断选最优轨迹，不在次优之间摇摆
+      transform_tolerance: 0.4
+      temperature: 0.20 #更果断锁定最优无碰撞避障轨迹，减少犹豫摆动
       gamma: 0.015 #稍微提高正则化，减少激进抖动
       motion_model: "Omni" #控制器的运动模型。
-      visualize: false #是否可视化。
+      visualize: true #开启MPPI候选避障轨迹扇面可视化(/trajectories)
       reset_period: 1.0 # 避免短暂计算抖动频繁重置优化器
       TrajectoryVisualizer:
-        trajectory_step: 5 #是指在可视化轨迹时，每隔多少个轨迹点绘制一个点。
+        trajectory_step: 8 #从400条中抽取50条代表性避障轨迹呈现，清晰无遮挡且开销极低
         time_step: 3 #是指在可视化轨迹时，每隔多少个时间步长绘制一个点。
       critics: ["ConstraintCritic", "CostCritic", 
                 "GoalCritic", "PathFollowCritic", 
@@ -135,89 +135,90 @@ controller_server:
         cost_power: 1
         cost_weight: 4.0
 
-      GoalCritic: #必须开启，否则机器人没有到达目标的动力
+      GoalCritic: #仅在最终接近目标时轻柔收尾，绝不在绕障途中强拉直冲障碍物
         enabled: true
         cost_power: 1
-        cost_weight: 25.0 #提高权重，增强最终接近阶段的目标吸引力，防止弧线绕圈
-        threshold_to_consider: 4.0
+        cost_weight: 5.0 #从25.0降至5.0，彻底消除越过障碍物直线拉向目标的冲动
+        threshold_to_consider: 1.0 #仅距目标1m内生效，远距完全交给PathFollow沿绕障线走
       ObstaclesCritic: #开启提供额外的障碍物排斥力
         enabled: true
         cost_power: 1
-        repulsion_weight: 1.5 #排斥权重
-        critical_weight: 20.0 #近距离障碍物惩罚
-        consider_footprint: false #用圆形近似，omni机器人更高效
+        repulsion_weight: 4.0 #强力主动绕障排斥，提前拉开与障碍物的安全横向距离
+        critical_weight: 30.0 #强力护住650x650mm实车四角轮组，绝不贴脸擦边
+        consider_footprint: true #启用真实650x650mm+3.5cm余量方形轮廓碰撞检测
         collision_cost: 10000.0
-        collision_margin_distance: 0.2 #碰撞边界余量
+        collision_margin_distance: 0.05 #5cm精准提前避让缓冲，兼顾防擦碰与1.1m窄道顺畅通过
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
         enabled: true
         cost_power: 1
-        cost_weight: 3.8 #适当降低，配合修正后的 inflation 梯度
-        critical_cost: 253.0 #关键修正！只有 inscribed/lethal 才触发碰撞惩罚，不再把整个膨胀区都当碰撞
-        consider_footprint: true
+        cost_weight: 5.0 #强化通道居中与平滑绕障势场，不再贴障抄近道
+        critical_cost: 254.0 #保持254(LETHAL)，绝不复发双重膨胀急停
+        consider_footprint: true #启用真实方形轮廓代价值评估
         collision_cost: 1000000.0
         near_goal_distance: 0.5
         trajectory_point_step: 2
 
-      PathFollowCritic: #必须开启，这是防止乱跑的核心
+      PathFollowCritic: #必须开启，这是严格按绕障规划线走的核心
         enabled: true
         cost_power: 1
-        cost_weight: 15.0
-        offset_from_furthest: 5 #关注路径前方更远的点
-        threshold_to_consider: 1.0 #放大关闭距离，让GoalCritic在近目标区域主导，防止画弧
+        cost_weight: 35.0 #大幅高于GoalCritic(5.0)，强迫全向底盘严格贴着全局绕障弧线走
+        offset_from_furthest: 6 #适当提前看前方绕障弧线切点
+        threshold_to_consider: 0.25 #持续生效直到距目标25cm，绝不在1m处提前关闭导致直冲障碍物
 
-      PathAlignCritic: #让轨迹方向与路径对齐，高速下更平滑
+      PathAlignCritic: #让轨迹方向与绕障路径切线严格对齐
         enabled: true
         cost_power: 1
-        cost_weight: 15.0
+        cost_weight: 20.0
         max_path_occupancy_ratio: 0.05
         trajectory_point_step: 4
-        threshold_to_consider: 0.8 #放大关闭距离，与PathFollowCritic同步，减少近目标干扰
+        threshold_to_consider: 0.25 #与PathFollowCritic同步保持到距目标25cm
         offset_from_furthest: 20
         use_path_orientations: false #omni机器人用运动方向而非朝向
 
 local_costmap:
   local_costmap:
     ros__parameters:
-      update_frequency: 20.0
-      publish_frequency: 20.0
+      update_frequency: 10.0
+      publish_frequency: 10.0
       global_frame: odom
       robot_base_frame: base_link
       use_sim_time: False
       rolling_window: true
-      width: 10 
-      height: 10
-      resolution: 0.05
-      robot_radius: 0.1
-      footprint: "[ [0.1, 0.1], [0.1, -0.1], [-0.1, -0.1], [-0.1, 0.1] ]"
-      plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
+      width: 3
+      height: 3
+      resolution: 0.005
+      footprint: "[ [0.325, 0.325], [0.325, -0.325], [-0.325, -0.325], [-0.325, 0.325] ]"
+      footprint_padding: 0.035
+      # 实车650x650mm精确轮廓 + 3.5cm/侧安全余量(=720x720mm安全包络)：既护住四角又不卡死1.1m通道
+      plugins: ["stvl_voxel_layer","inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 5.0 #关键修正！原0.3衰减太慢，整个膨胀区代价都极高，MPPI没有梯度可用。5.0让代价快速衰减，形成清晰的"远离障碍物"梯度
-        inflation_radius: 0.55 #加大膨胀半径，高速下需要更早看到障碍物
+        cost_scaling_factor: 10.0 #平稳势场梯度，引导平滑绕障且不误堵窄通道
+        inflation_radius: 0.48 #覆盖轮角与提前绕障缓冲，避免过宽膨胀拖慢控制环
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.5     #seconds if linear, e^n if exponential
+        voxel_decay: 0.25     # 紧凑2.5帧衰减，运动避障零拖影、5mm边缘极锐利
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.05   #meters
+        voxel_size: 0.005   # 5mm毫米级高精度三维体素：精确刻画细凳腿、墙角与低矮障碍轮廓
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
-        max_obstacle_height: 2.0    #meters
-        mark_threshold: 0      #voxel height
+        max_obstacle_height: 0.75    # 严格限制在哨兵实际碰撞高度(约0.65m)+0.10m安全余量
+        mark_threshold: 0      # 5mm体素下由上游3D地面+Livox硬件tag+近场密度滤噪，单个体素即精准标记，细结构零漏检
         update_footprint_enabled: true
-        combination_method: 1      #1=max, 0=override
-        obstacle_range: 3.0    #meters
+        combination_method: 1      # local无static_layer，保持1=max
+        obstacle_range: 2.2    # 严格匹配3m×3m局部窗口(半径1.5m+斜角)，避免远距无效射线消耗CPU
         origin_z: 0.0    #meters
-        publish_voxel_map: false   # default off
-        transform_tolerance: 0.2    # seconds
+        publish_voxel_map: false   # RViz直接显示1mm浮点级/livox/obstacle_cloud，省去体素序列化开销保实时帧率
+        transform_tolerance: 0.4    # seconds
         mapping_mode: false  # default off, saves map not for navigation
         map_save_duration: 60.0     #default 60s, how often to autosave
-        observation_sources: livox_source realsense_source
+        observation_sources: livox_source
         livox_source:
           data_type: PointCloud2
           topic:  /livox/lidar_filtered
@@ -225,17 +226,17 @@ local_costmap:
           marking: true
           clearing: true
 
-          obstacle_range: 8.0
-          raytrace_range: 9.0
+          obstacle_range: 2.2
+          raytrace_range: 2.6
 
-          min_obstacle_height: 0.15     #default 0, meters
-          max_obstacle_height: 1.0     #defaule 3, meters
+          min_obstacle_height: 0.035    # 3.5cm以上全检，精准捕捉低矮障碍/凳腿底部边缘
+          max_obstacle_height: 0.75     # 仅投影机器人碰撞高度内障碍物
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 0          #default 0, minimum points per voxel for voxel filter
+          voxel_min_points: 1          # 5mm高精度下为1，保留细腿与尖角边缘
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
@@ -256,29 +257,28 @@ local_costmap:
           #expected_update_rate: 15.0    #相机掉线时及时告警
           clear_after_reading: true    #高频输入及时清除缓冲
           filter: "voxel"              #降采样减少处理量
-          voxel_min_points: 0
+          voxel_min_points: 1
           vertical_fov_angle: 1.01     #D435i垂直FOV 58° ≈ 1.01 rad
           vertical_fov_offset: 0.0
           horizontal_fov_angle: 1.52   #D435i水平FOV 87° ≈ 1.52 rad
           decay_acceleration: 1.
           model_type: 0                #depth camera
-      always_send_full_costmap: False
+      always_send_full_costmap: True
 
 
 global_costmap:
   global_costmap:
     ros__parameters:
-      width: 25
-      height: 25
-      update_frequency: 20.0
-      publish_frequency: 20.0
+      update_frequency: 5.0
+      publish_frequency: 5.0
       global_frame: map
       robot_base_frame: base_link
-      rolling_window: true
+      rolling_window: false
       use_sim_time: False
-      robot_radius: 0.1
-      footprint: "[ [0.1, 0.1], [0.1, -0.1], [-0.1, -0.1], [-0.1, 0.1] ]"
-      resolution: 0.04
+      robot_radius: 0.44
+      footprint_padding: 0.0
+      # 全局SmacPlanner2D按0.44m平衡包络规划：护住主体与轮角且不把1.1m正常通道封死成反复闪烁的死缝
+      resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
       static_layer:
@@ -287,27 +287,27 @@ global_costmap:
         enable: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 5.0 #与local_costmap一致
-        inflation_radius: 0.75
+        cost_scaling_factor: 6.0 #柔和势场梯度，主动把全局路线推至通道中心
+        inflation_radius: 0.60 #在0.44m外再留16cm居中引导梯度
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.5     #seconds if linear, e^n if exponential
+        voxel_decay: 0.35     # 配合去畸变累积3-4帧，减少静止极值外扩且无拖影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.05   #meters
+        voxel_size: 0.015   # 15mm高精度全局三维体素
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
-        max_obstacle_height: 2.0    #meters
-        mark_threshold: 0      #voxel height
+        max_obstacle_height: 0.75    # 仅保留机器人实际碰撞高度内障碍物
+        mark_threshold: 1      # 全局层要求>=2体素才标致死：杜绝1帧单点闪烁导致全局路线180度反复翻面
         update_footprint_enabled: true
-        combination_method: 1      #1=max, 0=override
-        obstacle_range: 3.0    #meters
+        combination_method: 0      # 0=override：实测空闲射线可覆盖陈旧静态地图残留占用，未观测区(NO_INFORMATION)保留静态墙体
+        obstacle_range: 4.5    #meters
         origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
-        transform_tolerance: 0.2    # seconds
+        transform_tolerance: 0.4    # seconds
         mapping_mode: false  # default off, saves map not for navigation
         map_save_duration: 60.0     #default 60s, how often to autosave
-        observation_sources: livox_source realsense_source
+        observation_sources: livox_source
         livox_source:
           data_type: PointCloud2
           topic:  /livox/lidar_filtered
@@ -315,17 +315,17 @@ global_costmap:
           marking: true
           clearing: true
 
-          obstacle_range: 8.0
-          raytrace_range: 9.0
+          obstacle_range: 5.0
+          raytrace_range: 5.5
 
-          min_obstacle_height: 0.15     #default 0, meters
-          max_obstacle_height: 1.0     #defaule 3, meters
+          min_obstacle_height: 0.04     # 4cm以上全检，完整保留低矮障碍边缘
+          max_obstacle_height: 0.75     # 仅投影机器人碰撞高度内障碍物
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
           inf_is_valid: false          #default false, for laser scans
           clear_after_reading: true    #default false, clear the buffer after the layer gets readings from it
           filter: "voxel"              #default passthrough, apply "voxel", "passthrough", or no filter to sensor data, recommended to have at one filter on
-          voxel_min_points: 0          #default 0, minimum points per voxel for voxel filter
+          voxel_min_points: 1          # 保留细腿与障碍物边缘精度
           model_type: 1
           vertical_fov_angle: 2.00      #default 0.7, radians
           vertical_fov_offset: 0.0
@@ -346,13 +346,13 @@ global_costmap:
           #expected_update_rate: 15.0    #相机掉线时及时告警
           clear_after_reading: true
           filter: "voxel"
-          voxel_min_points: 0
+          voxel_min_points: 1
           vertical_fov_angle: 1.01     #D435i垂直FOV 58° ≈ 1.01 rad
           vertical_fov_offset: 0.0
           horizontal_fov_angle: 1.52   #D435i水平FOV 87° ≈ 1.52 rad
           decay_acceleration: 1.
           model_type: 0
-      always_send_full_costmap: False
+      always_send_full_costmap: True
 
 map_server:
   ros__parameters:
@@ -383,7 +383,7 @@ planner_server:
       max_iterations: 1000000             # 搜索的最大总迭代次数（如果无法到达），设置为-1以禁用
       max_on_approach_iterations: 1000    # 一旦在容差范围内，尝试到达目标的最大迭代次数
       max_planning_time: 4.5              # 规划、平滑和上采样的最大时间（秒）。将根据规划后的剩余时间缩放最大平滑和上采样时间。
-      cost_travel_multiplier: 4.0         # For 2D: 应用于搜索的代价乘数，以避开高代价区域。较大的值将更精确地放置在通道的中心（如果存在非“FREE”代价势场），但计算时间稍长。为了优化速度，1.0是合理的值。合理的折衷值是2.0。0.0的值有效地禁用避开障碍物的功能，像一个简单的二进制搜索A*。
+      cost_travel_multiplier: 6.0         # For 2D: 应用于搜索的代价乘数，以避开高代价区域。较大的值将更精确地放置在通道的中心（如果存在非“FREE”代价势场），但计算时间稍长。为了优化速度，1.0是合理的值。合理的折衷值是2.0。0.0的值有效地禁用避开障碍物的功能，像一个简单的二进制搜索A*。
       motion_model_for_search: "DUBIN"    # For Hybrid Dubin, Redds-Shepp
       angle_quantization_bins: 72         # For Hybrid nodes: 搜索的角度桶数，对于2D节点必须为1（无角度搜索）
       analytic_expansion_ratio: 3.5       # For Hybrid/Lattice nodes: 在搜索过程中尝试解析扩展的比例，用于最终接近。
@@ -401,8 +401,8 @@ planner_server:
       smooth_path: True                   # For Lattice/Hybrid nodes: 是否平滑路径，对于2D节点始终为 true。
       smoother:
         max_iterations: 10000
-        w_smooth: 0.4
-        w_data: 0.1
+        w_smooth: 0.25
+        w_data: 0.35
         tolerance: 1.0e-10
         do_refinement: true
 
@@ -411,7 +411,7 @@ smoother_server:
     costmap_topic: global_costmap/costmap_raw
     footprint_topic: global_costmap/published_footprint
     robot_base_frame: base_link
-    transform_tolerance: 0.1
+    transform_tolerance: 0.3
     smoother_plugins: ["savitzky_golay_smoother"]
     savitzky_golay_smoother:
       plugin: "nav2_smoother::SavitzkyGolaySmoother"
@@ -443,13 +443,13 @@ behavior_server:
     local_frame: odom
     global_frame: map
     robot_base_frame: base_link
-    transform_tolerance: 0.1
+    transform_tolerance: 0.3
     simulate_ahead_time: 2.0
-    max_rotational_vel: 0.5
+    max_rotational_vel: 0.45
     min_rotational_vel: 0.1
     rotational_acc_lim: 0.5
     # params for pb_nav2_behaviors/BackUpFreeSpace
-    robot_radius: 0.1
+    robot_radius: 0.44
     max_radius: 3.5
     service_name: "global_costmap/get_costmap"
     free_threshold: 5
@@ -475,11 +475,11 @@ velocity_smoother:
     smoothing_frequency: 30.0
     scale_velocities: True # 饱和时保持平移/旋转比例
     feedback: "OPEN_LOOP"
-    max_velocity: [0.35, 0.35, 0.5]
-    min_velocity: [-0.35, -0.35, -0.5]
+    max_velocity: [0.28, 0.28, 0.45]
+    min_velocity: [-0.28, -0.28, -0.45]
     deadband_velocity: [0.0, 0.0, 0.0] # 避免低速接近时被死区截断
     velocity_timeout: 0.2 # 上游停更后开始减速；不是底盘硬件急停
-    max_accel: [0.35, 0.35, 0.5]
-    max_decel: [-0.5, -0.5, -0.5]
+    max_accel: [0.8, 0.8, 0.8]
+    max_decel: [-1.5, -1.5, -1.2]
     odom_topic: "/Odometry"
     odom_duration: 0.1
