@@ -38,15 +38,15 @@ DEFAULT_SELF_FILTER_PRIMITIVES = [
         'name': 'chassis_lower_box',
         'frame': 'base_link',
         'type': 'box',
-        'min': [-0.48, -0.45, -0.10],
-        'max': [0.44, 0.45, 0.28],
+        'min': [-0.340, -0.340, -0.10],
+        'max': [0.340, 0.340, 0.28],
     },
     {
         'name': 'turret_column_cyl',
         'frame': 'big_yaw_link',
         'type': 'cylinder',
         'center': [0.0, 0.0],
-        'radius': 0.46,
+        'radius': 0.28,
         'min_z': 0.22,
         'max_z': 0.75,
     },
@@ -54,8 +54,8 @@ DEFAULT_SELF_FILTER_PRIMITIVES = [
         'name': 'gimbal_barrel_box',
         'frame': 'big_yaw_link',
         'type': 'box',
-        'min': [-0.38, -0.22, 0.24],
-        'max': [0.48, 0.22, 0.62],
+        'min': [-0.38, -0.16, 0.24],
+        'max': [0.42, 0.16, 0.62],
     },
     {
         'name': 'lidar_mount_cyl',
@@ -266,10 +266,32 @@ def voxel_neighborhood_inliers(points_xyz, *, cell_size=0.05, min_neighbors=3):
     return result
 
 
-def voxel_centroid_sharpen(points_xyz, *, leaf_size=0.012, min_points=1):
-    """Average XYZ inside each 3D voxel to cut LiDAR range noise by sqrt(N) and snap surfaces to true edges."""
+def voxel_centroid_sharpen(points_xyz, *, leaf_size=0.012, min_points=1,
+                           passthrough_range=0.0, origin=None):
+    """Average XYZ inside each 3D voxel to cut LiDAR range noise by sqrt(N) and snap surfaces to true edges.
+
+    Points closer than `passthrough_range` to `origin` are kept raw so near
+    obstacle faces are not quantized onto the leaf grid.
+    """
     n = len(points_xyz)
-    if n == 0 or not math.isfinite(leaf_size) or leaf_size <= 0.0:
+    if n == 0:
+        return points_xyz
+    if passthrough_range > 0.0:
+        origin_xyz = np.zeros(3, dtype=np.float64) if origin is None else np.asarray(origin, dtype=np.float64)
+        dist = np.linalg.norm(points_xyz - origin_xyz, axis=1)
+        near = dist <= passthrough_range
+        far = ~near
+        kept_near = points_xyz[near]
+        if not np.any(far):
+            return kept_near
+        sharpened_far = voxel_centroid_sharpen(
+            points_xyz[far], leaf_size=leaf_size, min_points=min_points)
+        if len(kept_near) == 0:
+            return sharpened_far
+        if len(sharpened_far) == 0:
+            return kept_near
+        return np.vstack((kept_near, sharpened_far))
+    if not math.isfinite(leaf_size) or leaf_size <= 0.0:
         return points_xyz
     idx = np.floor(points_xyz / leaf_size).astype(np.int64)
     in_bounds = (np.abs(idx) < (1 << 19)).all(axis=1)
@@ -428,6 +450,7 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
                  near_halo_radius=0.65, near_halo_cell_size=0.06, near_halo_min_neighbors=8,
                  mid_edge_radius=3.0, mid_edge_cell_size=0.035, mid_edge_min_neighbors=0,
+                 mid_edge_min_range=1.2,
                  obstacle_cloud_max_z=None, obstacle_cloud_max_range=None,
                  return_layers=False, return_diagnostics=False, pack_clouds=None):
     """Filter robot self-returns, tilted floor leaks, and isolated outliers.
@@ -615,9 +638,11 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
         # trims sparse outer grazing/blooming fringe points (~3-4cm halo on isolated obstacles)
         # while preserving dense real surfaces and thin legs.
         if mid_edge_radius > 0.0 and mid_edge_min_neighbors > outlier_min_neighbors:
+            mid_min_r = max(0.0, float(mid_edge_min_range))
             mid_cand = (obstacle_mask.ravel()
                         & (base_flat[:, 2] >= ground_clearing_max_z)
                         & (base_flat[:, 2] <= outlier_max_z)
+                        & (r_xy_sq >= mid_min_r ** 2)
                         & (r_xy_sq <= mid_edge_radius ** 2))
             mid_indices = np.flatnonzero(mid_cand)
             if len(mid_indices):
@@ -908,18 +933,21 @@ class RobotSelfFilter(Node):
         self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 3).value)
         self.outlier_max_z = float(self.declare_parameter('outlier_max_z', 1.2).value)
         self.outlier_max_range = float(self.declare_parameter('outlier_max_range', 10.0).value)
-        self.near_halo_radius = float(self.declare_parameter('near_halo_radius', 0.65).value)
-        self.near_halo_cell_size = float(self.declare_parameter('near_halo_cell_size', 0.06).value)
-        self.near_halo_min_neighbors = int(self.declare_parameter('near_halo_min_neighbors', 8).value)
+        self.near_halo_radius = float(self.declare_parameter('near_halo_radius', 0.42).value)
+        self.near_halo_cell_size = float(self.declare_parameter('near_halo_cell_size', 0.04).value)
+        self.near_halo_min_neighbors = int(self.declare_parameter('near_halo_min_neighbors', 5).value)
         self.mid_edge_radius = float(self.declare_parameter('mid_edge_radius', 3.0).value)
         self.mid_edge_cell_size = float(self.declare_parameter('mid_edge_cell_size', 0.040).value)
         self.mid_edge_min_neighbors = int(self.declare_parameter('mid_edge_min_neighbors', 4).value)
+        self.mid_edge_min_range = float(self.declare_parameter('mid_edge_min_range', 1.2).value)
         self.deskew_min_trans_m = float(self.declare_parameter('deskew_min_trans_m', 0.008).value)
         self.deskew_min_rot_rad = float(self.declare_parameter('deskew_min_rot_rad', 0.008).value)
         self.obstacle_cloud_max_z = float(self.declare_parameter('obstacle_cloud_max_z', 0.85).value)
         self.obstacle_cloud_max_range = float(self.declare_parameter('obstacle_cloud_max_range', 2.5).value)
         self.obstacle_fusion_frames = max(1, int(self.declare_parameter('obstacle_fusion_frames', 3).value))
-        self.obstacle_sharpen_leaf_m = float(self.declare_parameter('obstacle_sharpen_leaf_m', 0.012).value)
+        self.obstacle_sharpen_leaf_m = float(self.declare_parameter('obstacle_sharpen_leaf_m', 0.002).value)
+        self.obstacle_sharpen_passthrough_m = float(
+            self.declare_parameter('obstacle_sharpen_passthrough_m', 1.2).value)
         self.obs_odom_history = deque(maxlen=self.obstacle_fusion_frames)
         self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)
         self.enable_motion_deskew = bool(self.declare_parameter('enable_motion_deskew', True).value)
@@ -1150,6 +1178,7 @@ class RobotSelfFilter(Node):
                     mid_edge_radius=self.mid_edge_radius,
                     mid_edge_cell_size=self.mid_edge_cell_size,
                     mid_edge_min_neighbors=self.mid_edge_min_neighbors,
+                    mid_edge_min_range=self.mid_edge_min_range,
                     obstacle_cloud_max_z=self.obstacle_cloud_max_z,
                     obstacle_cloud_max_range=self.obstacle_cloud_max_range,
                     return_diagnostics=want_diag,
@@ -1185,7 +1214,9 @@ class RobotSelfFilter(Node):
                                 self.obs_odom_history.append(o_xyz)
                                 fused_o = np.vstack(list(self.obs_odom_history))
                                 sharpened_o = voxel_centroid_sharpen(
-                                    fused_o, leaf_size=self.obstacle_sharpen_leaf_m, min_points=1)
+                                    fused_o, leaf_size=self.obstacle_sharpen_leaf_m, min_points=1,
+                                    passthrough_range=self.obstacle_sharpen_passthrough_m,
+                                    origin=odom_from_sensor[:3, 3])
                                 sharpened_s = sharpened_o @ sensor_from_odom[:3, :3].T + sensor_from_odom[:3, 3]
                                 obs_msg_out = _pack_xyz_cloud(msg.header, sharpened_s)
                             except TransformException:

@@ -1,8 +1,10 @@
 # Robot self-return exclusion
 
 `nuc_hardware.launch.py` passes its `footprint` polygon to `robot_self_filter.py`.
-With a nonempty polygon, the filter removes points inside or on that body
-outline in `base_link`, at all heights. It preserves external points immediately
+The 3D chassis box is `±0.340 m` around a 650 mm body, so obstacles 5–8 cm
+outside the body stay in `/livox/lidar_filtered`. The turret cylinder is `0.28 m`.
+With a nonempty polygon, the filter also removes points inside that body
+outline in `base_link`. It preserves external points immediately
 outside the outline, including points closer than 0.6 m to the body center.
 The polygon is a configured exclusion outline, not a measurement of actual
 body panels, wheels, or moving gimbal overhang.
@@ -23,6 +25,10 @@ and `pointcloud_to_laserscan`; `/scan` supplies SLAM/localization. Scan conversi
 now sets `range_min=0.0` so it adds no radial blind region beyond body exclusion
 and the sensor's own measurement limits. Separately launched Nav2 sessions must
 also use `/livox/lidar_filtered` for both STVL observation sources.
+
+`/livox/obstacle_cloud` is visualization only. Within 1.2 m the fused points
+are published raw; beyond that they are centroid-averaged on a 2 mm leaf.
+Mid-edge blooming trim starts at 1.2 m so near faces are not thinned.
 
 ## Stationary test and fix, 2026-12-05
 

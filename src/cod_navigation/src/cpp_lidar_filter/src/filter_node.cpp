@@ -27,16 +27,16 @@ public:
     this->declare_parameter("ground_topic", "/livox/ground_cloud");
     this->declare_parameter("obstacle_topic", "/livox/obstacle_cloud");
     // 裁剪参数 (CropBox)
-    this->declare_parameter("min_x", -0.46);
-    this->declare_parameter("max_x", 0.46);
-    this->declare_parameter("min_y", -0.45);
-    this->declare_parameter("max_y", 0.45);
+    this->declare_parameter("min_x", -0.340);
+    this->declare_parameter("max_x", 0.340);
+    this->declare_parameter("min_y", -0.340);
+    this->declare_parameter("max_y", 0.340);
     this->declare_parameter("min_z", -0.12);
     this->declare_parameter("max_z", 0.48);
     this->declare_parameter("negative", true); // true = 挖掉中间车身
-    // 精细降采样参数 (0.02 m 保留细节同时抑制重复冗余点)
+    // 精细降采样参数 (0.005 m，与局部 STVL 体素对齐)
     this->declare_parameter("enable_voxel_downsample", true);
-    this->declare_parameter("leaf_size", 0.02);
+    this->declare_parameter("leaf_size", 0.005);
     // 倾斜地面 RANSAC 分割参数 (抑制雷达轻微俯仰/横滚导致的空旷地面误标)
     this->declare_parameter("enable_ground_filter", true);
     this->declare_parameter("ground_sensor_inverted", true);
@@ -140,7 +140,7 @@ private:
     CloudT::Ptr cloud_cropped(new CloudT);
     crop.filter(*cloud_cropped);
 
-    // 2. 精细体素降采样 (默认 0.02 m)
+    // 2. 精细体素降采样 (默认 0.005 m)
     CloudT::Ptr cloud_work = cloud_cropped;
     if (this->get_parameter("enable_voxel_downsample").as_bool()) {
       float leaf = static_cast<float>(this->get_parameter("leaf_size").as_double());

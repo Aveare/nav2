@@ -6,10 +6,12 @@ import struct
 SOF = 0xA5
 POSE_COMMAND = 0x1021
 FULL_POSE_COMMAND = 0x1022
+SMALL_YAW_IMU_COMMAND = 0x1027
 TARGET_COMMAND = 0x0503
 MAX_PAYLOAD = 64
 POSE_PAYLOAD = struct.Struct('<ffffBIB')
 FULL_POSE_PAYLOAD = struct.Struct('<ffffffffIIIIHBB')
+SMALL_YAW_IMU_PAYLOAD = struct.Struct('<ffffffffffIH')
 TARGET_PAYLOAD = struct.Struct('<fffffffBB')
 
 
@@ -88,6 +90,31 @@ class FullPoseFrame:
             self.pitch_sample_time_ms & 0xffffffff,
             self.valid_flags & 0xffff, self.mode, self.robot_id)
         return encode_frame(FULL_POSE_COMMAND, self.sequence, payload)
+
+
+@dataclass(frozen=True)
+class SmallYawImuFrame:
+    sequence: int
+    q_w: float
+    q_x: float
+    q_y: float
+    q_z: float
+    yaw: float
+    pitch: float
+    roll: float
+    gyro_x: float
+    gyro_y: float
+    gyro_z: float
+    sample_time_ms: int
+    valid_flags: int
+
+    def encode(self):
+        payload = SMALL_YAW_IMU_PAYLOAD.pack(
+            self.q_w, self.q_x, self.q_y, self.q_z,
+            self.yaw, self.pitch, self.roll,
+            self.gyro_x, self.gyro_y, self.gyro_z,
+            self.sample_time_ms & 0xffffffff, self.valid_flags & 0xffff)
+        return encode_frame(SMALL_YAW_IMU_COMMAND, self.sequence, payload)
 
 
 @dataclass(frozen=True)
@@ -179,6 +206,16 @@ class Parser:
                 if (all(math.isfinite(value) for value in floats) and norm2 > 1e-12 and
                         values[12] & 0xfc00 == 0):
                     frames.append(FullPoseFrame(raw[3], *values))
+                    self.frames_ok += 1
+                else:
+                    self.validation_errors += 1
+            elif command == SMALL_YAW_IMU_COMMAND and payload_size == SMALL_YAW_IMU_PAYLOAD.size:
+                values = SMALL_YAW_IMU_PAYLOAD.unpack(raw[7:-2])
+                floats = values[:10]
+                norm2 = sum(value * value for value in floats[:4])
+                if (all(math.isfinite(value) for value in floats) and norm2 > 1e-12 and
+                        values[11] & 0xfffc == 0):
+                    frames.append(SmallYawImuFrame(raw[3], *values))
                     self.frames_ok += 1
                 else:
                     self.validation_errors += 1

@@ -52,11 +52,11 @@ def generate_launch_description():
                 parameters=[{
                     'input_topic': '/livox/lidar',
                     'output_topic': '/livox/lidar_filtered',
-                    'min_x': -0.35, 'max_x': 0.35,
-                    'min_y': -0.35, 'max_y': 0.35,
+                    'min_x': -0.340, 'max_x': 0.340,
+                    'min_y': -0.340, 'max_y': 0.340,
                     'min_z': -0.10, 'max_z': 0.44,
                     'negative': True,   # 挖掉车身
-                    'leaf_size': 0.02   # 高密度点云保留细节
+                    'leaf_size': 0.005   # 5mm体素，避免把近处障碍轮廓抹成2cm块
                 }]
             ),
             Node(

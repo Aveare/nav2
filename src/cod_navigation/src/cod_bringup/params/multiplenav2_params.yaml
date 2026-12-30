@@ -73,7 +73,7 @@ controller_server:
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.1
-      movement_time_allowance: 15.0 # 实机无进展及时触发恢复，避免持续顶推
+      movement_time_allowance: 6.0 # 卡住超过6s就恢复，避免长时间顶推把电机烧热
     general_goal_checker:
       stateful: True
       plugin: "nav2_controller::SimpleGoalChecker"
@@ -88,7 +88,7 @@ controller_server:
       direct_approach_distance: 0.0 # 禁用绕过 MPPI 避障的直接驱动分支
       time_steps: 60 # 低速下保留 6 s 预测，覆盖路径前方的跟随点
       model_dt: 0.1 # 与 10 Hz 控制周期一致
-      batch_size: 1200 # 提高窄缝采样密度
+      batch_size: 600 # 兼顾窄缝采样密度与 10 Hz 控制实时性
 
       vx_std: 0.12
       vy_std: 0.14
@@ -111,7 +111,7 @@ controller_server:
       az_min: -0.80
 
       iteration_count: 2
-      prune_distance: 1.7 #高速下提前剪枝已通过的路径点
+      prune_distance: 0.8 # 避免多点折返/转弯路径被提前剪枝跳过中间点
       transform_tolerance: 0.3
       temperature: 0.25 #大幅降低：让 MPPI 更果断选最优轨迹，不在次优之间摇摆
       gamma: 0.015 #稍微提高正则化，减少激进抖动
@@ -130,11 +130,11 @@ controller_server:
         cost_power: 1
         cost_weight: 4.0
 
-      GoalCritic: #必须开启，否则机器人没有到达目标的动力
+      GoalCritic: # 仅在最终接近终点时收尾，绝不拉直线跳过中间多点路径
         enabled: true
         cost_power: 1
-        cost_weight: 20.0 #配合二次惩罚适当调整权重
-        threshold_to_consider: 3.0
+        cost_weight: 5.0 # 显著低于 PathFollowCritic(35.0)，防止直接拉直线抄近道
+        threshold_to_consider: 0.8
 
       GoalAngleCritic:
         enabled: true
@@ -145,38 +145,38 @@ controller_server:
       ObstaclesCritic: #开启提供额外的障碍物排斥力
         enabled: true
         cost_power: 1
-        repulsion_weight: 1.5 #排斥权重
-        critical_weight: 20.0 #近距离障碍物惩罚
+        repulsion_weight: 4.0 #近距主动推开，避免5-8cm贴障
+        critical_weight: 30.0 #护住650x650mm四角
         consider_footprint: true #与 local_costmap 多边形 footprint 保持一致，消除碰撞检测形状不一致告警
         collision_cost: 10000.0
-        collision_margin_distance: 0.03 # 紧贴实测外轮廓留 3cm 余量用于精准插缝
+        collision_margin_distance: 0.10 #10cm近距缓冲，贴到5-8cm时控制滞后会撞
         near_goal_distance: 0.20
 
       CostCritic: #通过 costmap 梯度引导避障
         enabled: true
         cost_power: 1
-        cost_weight: 2.0 # 降低长尾拖拽，允许沿窄缝中心穿行
+        cost_weight: 6.0 #用14cm陡势场提前绕开，而不是贴着致死栅格顶推
         critical_cost: 253.0 #关键修正！只有 inscribed/lethal 才触发碰撞惩罚，不再把整个膨胀区都当碰撞
         consider_footprint: true
         collision_cost: 1000000.0
         near_goal_distance: 0.20
         trajectory_point_step: 2
 
-      PathFollowCritic: #必须开启，这是防止乱跑的核心
+      PathFollowCritic: #必须开启，这是严格按多点/绕障规划线走的核心
         enabled: true
         cost_power: 1
-        cost_weight: 8.0
-        offset_from_furthest: 5 #关注路径前方更远的点
-        threshold_to_consider: 0.15 # 到达位置容差前持续沿避障路径走，不能在 3 m 内提前关闭
+        cost_weight: 35.0 # 大幅高于 GoalCritic(5.0)，强迫底盘严格沿多点路径经过每个航点
+        offset_from_furthest: 6 #关注路径前方适中切点
+        threshold_to_consider: 0.15 # 到达位置容差前持续沿路径走，不提前关闭
 
-      PathAlignCritic: #让轨迹方向与路径对齐，高速下更平滑
+      PathAlignCritic: #让轨迹方向与路径切线严格对齐
         enabled: true
         cost_power: 1
-        cost_weight: 4.0
+        cost_weight: 20.0
         max_path_occupancy_ratio: 0.05
         trajectory_point_step: 4
-        threshold_to_consider: 0.3 # 最后 30 cm 留给目标位置和朝向收敛
-        offset_from_furthest: 4 # 低速预测能覆盖的前方路径点
+        threshold_to_consider: 0.25 # 最后 25 cm 留给目标位置和朝向收敛
+        offset_from_furthest: 12 # 低速预测覆盖的前方路径切点
         use_path_orientations: false #omni机器人用运动方向而非朝向
 
 local_costmap:
@@ -190,21 +190,21 @@ local_costmap:
       rolling_window: true
       width: 3
       height: 3
-      resolution: 0.005
+      resolution: 0.003
       robot_radius: 0.2
-      footprint: "[ [0.15, 0.15], [0.15, -0.15], [-0.15, -0.15], [-0.15, 0.15] ]"
+      footprint: "[ [0.325, 0.325], [0.325, -0.325], [-0.325, -0.325], [-0.325, 0.325] ]"
       footprint_padding: 0.0
       plugins: ["stvl_voxel_layer","inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 20.0 # 紧贴真实碰撞边界快速衰减，减少窄缝粘连
-        inflation_radius: 0.36 # 紧贴实测内切半径外延约5-6cm，释放真实可通行通道
+        cost_scaling_factor: 22.0 # 陡衰减：14cm内有势场，RViz仍接近真实轮廓
+        inflation_radius: 0.14 # 0.06时CostCritic几乎没梯度，多障碍/S弯/移动障碍会顶到障碍上；0.40又会涂成圆饼
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.30     # 累积3帧非重复扫描，抑制静止高斯尾部外扩
+        voxel_decay: 0.18     # 移动障碍尽快消残影，约2帧
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.005   # 5mm毫米级高精度体素
+        voxel_size: 0.005   # 3mm体素在odom大坐标下会PCL溢出；5mm标到3mm格子上仍比5cm细
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  # 仅保留当前最新帧，不叠旧帧
         max_obstacle_height: 0.75    # 严格限制在机器人碰撞高度(约0.65m)+0.10m安全余量
@@ -228,7 +228,7 @@ local_costmap:
           obstacle_range: 2.2
           raytrace_range: 2.6
 
-          min_obstacle_height: 0.04    # 4cm以上全检，精准捕捉步兵轮子/装甲板/凳腿
+          min_obstacle_height: 0.03    # 3cm以上全检，保留低矮障碍底部边缘
           max_obstacle_height: 0.75    # 仅保留机器人碰撞高度内结构
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
@@ -256,7 +256,7 @@ local_costmap:
           #expected_update_rate: 15.0    #相机掉线时及时告警
           clear_after_reading: true    #高频输入及时清除缓冲
           filter: "voxel"              #降采样减少处理量
-          voxel_min_points: 0
+          voxel_min_points: 1
           vertical_fov_angle: 1.01     #D435i垂直FOV 58° ≈ 1.01 rad
           vertical_fov_offset: 0.0
           horizontal_fov_angle: 1.52   #D435i水平FOV 87° ≈ 1.52 rad
@@ -270,16 +270,16 @@ global_costmap:
     ros__parameters:
       width: 50
       height: 50
-      update_frequency: 10.0
+      update_frequency: 5.0
       publish_frequency: 5.0
       global_frame: map
       robot_base_frame: base_link
       rolling_window: false # 全局地图按静态房间地图大小加载，局部地图继续滚动
       use_sim_time: False
       robot_radius: 0.2
-      footprint: "[ [0.15, 0.15], [0.15, -0.15], [-0.15, -0.15], [-0.15, 0.15] ]"
+      footprint: "[ [0.325, 0.325], [0.325, -0.325], [-0.325, -0.325], [-0.325, 0.325] ]"
       footprint_padding: 0.0
-      resolution: 0.05
+      resolution: 0.02 # 2cm实时障碍；静态pgm仍是5cm
       track_unknown_space: true
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
       static_layer:
@@ -288,14 +288,14 @@ global_costmap:
         enable: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 6.0 #柔和势场梯度，引导全局路径居中且护住轮角
-        inflation_radius: 0.65 #覆盖650x650mm方形外接圆并留居中余量
+        cost_scaling_factor: 16.0 # 规划层留窄梯度，S弯走通道中心
+        inflation_radius: 0.18 # 给Smac 2D足够代价场绕多障碍，仍远小于0.48/0.68旧值
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
         voxel_decay: 0.35     # 配合去畸变累积3-4帧，减少静止极值外扩且无拖影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.015   # 15mm高精度全局三维体素
+        voxel_size: 0.005   # 5mm全局体素，与局部层同分辨率，减少近处轮廓量化
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
         max_obstacle_height: 0.75    #meters
@@ -319,7 +319,7 @@ global_costmap:
           obstacle_range: 8.0
           raytrace_range: 9.0
 
-          min_obstacle_height: 0.04    # 4cm以上全检，保留低矮障碍边缘
+          min_obstacle_height: 0.03    # 3cm以上全检，保留低矮障碍边缘
           max_obstacle_height: 0.75    # 仅保留机器人碰撞高度内结构
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
@@ -347,7 +347,7 @@ global_costmap:
           #expected_update_rate: 15.0    #相机掉线时及时告警
           clear_after_reading: true
           filter: "voxel"
-          voxel_min_points: 0
+          voxel_min_points: 1
           vertical_fov_angle: 1.01     #D435i垂直FOV 58° ≈ 1.01 rad
           vertical_fov_offset: 0.0
           horizontal_fov_angle: 1.52   #D435i水平FOV 87° ≈ 1.52 rad

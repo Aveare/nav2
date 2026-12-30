@@ -77,7 +77,7 @@ controller_server:
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.1
-      movement_time_allowance: 15.0 # 实机无进展及时触发恢复，避免持续顶推
+      movement_time_allowance: 6.0 # 卡住超过6s就恢复，避免长时间顶推把电机烧热
     general_goal_checker:
       stateful: False
       plugin: "nav2_controller::PositionGoalChecker"
@@ -115,7 +115,7 @@ controller_server:
       az_min: -0.8
 
       iteration_count: 1
-      prune_distance: 1.7 #高速下提前剪枝已通过的路径点
+      prune_distance: 0.8 #与多点规划一致，避免S弯中间点被提前剪掉
       transform_tolerance: 0.4
       temperature: 0.20 #更果断锁定最优无碰撞避障轨迹，减少犹豫摆动
       gamma: 0.015 #稍微提高正则化，减少激进抖动
@@ -145,15 +145,15 @@ controller_server:
         cost_power: 1
         repulsion_weight: 4.0 #强力主动绕障排斥，提前拉开与障碍物的安全横向距离
         critical_weight: 30.0 #强力护住650x650mm实车四角轮组，绝不贴脸擦边
-        consider_footprint: true #启用真实650x650mm+3.5cm余量方形轮廓碰撞检测
+        consider_footprint: true #启用真实650x650mm方形轮廓碰撞检测
         collision_cost: 10000.0
-        collision_margin_distance: 0.05 #5cm精准提前避让缓冲，兼顾防擦碰与1.1m窄道顺畅通过
+        collision_margin_distance: 0.10 #10cm近距缓冲，避免5-8cm贴障后控制滞后撞上
         near_goal_distance: 0.5
 
       CostCritic: #通过 costmap 梯度引导避障
         enabled: true
         cost_power: 1
-        cost_weight: 5.0 #强化通道居中与平滑绕障势场，不再贴障抄近道
+        cost_weight: 6.0 #用14cm陡势场提前绕开，避免贴障顶推
         critical_cost: 254.0 #保持254(LETHAL)，绝不复发双重膨胀急停
         consider_footprint: true #启用真实方形轮廓代价值评估
         collision_cost: 1000000.0
@@ -188,24 +188,24 @@ local_costmap:
       rolling_window: true
       width: 3
       height: 3
-      resolution: 0.005
+      resolution: 0.003
       footprint: "[ [0.325, 0.325], [0.325, -0.325], [-0.325, -0.325], [-0.325, 0.325] ]"
-      footprint_padding: 0.035
-      # 实车650x650mm精确轮廓 + 3.5cm/侧安全余量(=720x720mm安全包络)：既护住四角又不卡死1.1m通道
+      footprint_padding: 0.0
+      # 实车650x650mm精确轮廓；10cm近距缓冲放在ObstaclesCritic，膨胀14cm陡衰减
       plugins: ["stvl_voxel_layer","inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 10.0 #平稳势场梯度，引导平滑绕障且不误堵窄通道
-        inflation_radius: 0.48 #覆盖轮角与提前绕障缓冲，避免过宽膨胀拖慢控制环
+        cost_scaling_factor: 22.0 #陡衰减：14cm内有势场，RViz仍接近真实轮廓
+        inflation_radius: 0.14 #0.06时CostCritic几乎没梯度会顶障；0.40又会涂成圆饼
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.25     # 紧凑2.5帧衰减，运动避障零拖影、5mm边缘极锐利
+        voxel_decay: 0.18     # 移动障碍尽快消残影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.005   # 5mm毫米级高精度三维体素：精确刻画细凳腿、墙角与低矮障碍轮廓
+        voxel_size: 0.005   # 避免3mm体素PCL溢出；5mm标到3mm格子仍比5cm细
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
         max_obstacle_height: 0.75    # 严格限制在哨兵实际碰撞高度(约0.65m)+0.10m安全余量
@@ -229,7 +229,7 @@ local_costmap:
           obstacle_range: 2.2
           raytrace_range: 2.6
 
-          min_obstacle_height: 0.035    # 3.5cm以上全检，精准捕捉低矮障碍/凳腿底部边缘
+          min_obstacle_height: 0.03    # 3cm以上全检，保留低矮障碍底部边缘
           max_obstacle_height: 0.75     # 仅投影机器人碰撞高度内障碍物
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest
@@ -278,7 +278,7 @@ global_costmap:
       robot_radius: 0.44
       footprint_padding: 0.0
       # 全局SmacPlanner2D按0.44m平衡包络规划：护住主体与轮角且不把1.1m正常通道封死成反复闪烁的死缝
-      resolution: 0.05
+      resolution: 0.02 # 2cm实时障碍；静态pgm仍是5cm
       track_unknown_space: true
       plugins: ["static_layer","stvl_voxel_layer","inflation_layer"]
       static_layer:
@@ -287,14 +287,14 @@ global_costmap:
         enable: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 6.0 #柔和势场梯度，主动把全局路线推至通道中心
-        inflation_radius: 0.60 #在0.44m外再留16cm居中引导梯度
+        cost_scaling_factor: 16.0 #规划层留窄梯度，S弯走通道中心
+        inflation_radius: 0.18 #给Smac足够代价场绕多障碍
       stvl_voxel_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
         voxel_decay: 0.35     # 配合去畸变累积3-4帧，减少静止极值外扩且无拖影
         decay_model: 0      #0=linear, 1=exponential, 2=persistent
-        voxel_size: 0.015   # 15mm高精度全局三维体素
+        voxel_size: 0.005   # 5mm全局体素，与局部层同分辨率，减少近处轮廓量化
         track_unknown_space: true   #default space is unknown
         observation_persistence: 0.0  #seconds
         max_obstacle_height: 0.75    # 仅保留机器人实际碰撞高度内障碍物
@@ -318,7 +318,7 @@ global_costmap:
           obstacle_range: 5.0
           raytrace_range: 5.5
 
-          min_obstacle_height: 0.04     # 4cm以上全检，完整保留低矮障碍边缘
+          min_obstacle_height: 0.03     # 3cm以上全检，完整保留低矮障碍边缘
           max_obstacle_height: 0.75     # 仅投影机器人碰撞高度内障碍物
           expected_update_rate: 0.0    #default 0, if not updating at this rate at least, remove from buffer
           observation_persistence: 0.0 #default 0, use all measurements taken during now-value, 0=latest

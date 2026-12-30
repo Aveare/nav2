@@ -110,7 +110,8 @@ def setup(context):
         nodes.append(Node(package='cod_nuc_bringup', executable='sentry_usb_bridge.py', output='screen',
                           parameters=[{'port': value('serial_port'), 'enable_drive': enabled('enable_drive'),
                                        'enable_autoaim': enabled('enable_autoaim'),
-                                       'cmd_yaw_offset_deg': float(value('cmd_yaw_offset_deg', '45.0'))}]))
+                                       'cmd_yaw_offset_deg': float(value('cmd_yaw_offset_deg', '45.0')),
+                                       'sp_pty_path': value('sp_pty_path', '/tmp/sp25_gimbal_pty')}]))
     if enabled('start_async_workflow', 'false'):
         nodes.append(Node(package='cod_nuc_bringup', executable='sentry_async_workflow.py', output='screen',
                           parameters=[{'waypoints_file': value('waypoints_file', ''),
@@ -129,6 +130,7 @@ def generate_launch_description():
         DeclareLaunchArgument('enable_drive', default_value='false'),
         DeclareLaunchArgument('enable_autoaim', default_value='false'),
         DeclareLaunchArgument('cmd_yaw_offset_deg', default_value='45.0'),
+        DeclareLaunchArgument('sp_pty_path', default_value='/tmp/sp25_gimbal_pty'),
         DeclareLaunchArgument('start_async_workflow', default_value='false'),
         DeclareLaunchArgument('auto_patrol', default_value='false'),
         DeclareLaunchArgument('waypoints_file', default_value=''),

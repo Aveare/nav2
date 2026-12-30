@@ -4,7 +4,10 @@ import glob
 import json
 import math
 import os
+import pty
+import struct
 import time
+import tty
 import serial
 import rclpy
 from rclpy.node import Node
@@ -16,13 +19,62 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from rm_interfaces.msg import AutoAimPose, AutoAimTarget
 from nav_wire import Frame, Parser, ClockSync, COMMAND, FEEDBACK, SYNC_REQUEST, SYNC_RESPONSE, VALID, valid_command
-from rmcv_wire import Parser as RMCVParser, FullPoseFrame, PoseFrame, TargetFrame, valid_target
+from rmcv_wire import Parser as RMCVParser, FullPoseFrame, PoseFrame, SmallYawImuFrame, TargetFrame, crc16, valid_target
 
 PREFERRED_BY_ID_GLOBS = (
     '/dev/serial/by-id/usb-YueLuEmbedded_Vision_Comm_port_*',
     '/dev/serial/by-id/usb-YueLuEmbedded_*',
 )
 DEFAULT_FALLBACK_PORT = '/dev/ttyACM0'
+DEFAULT_SP_PTY_PATH = '/tmp/sp25_gimbal_pty'
+SP_COMMAND_SIZE = 29
+SP_TELEMETRY_SIZE = 43
+
+
+class SPStreamParser:
+    """Fixed-length CRC16-validated parser for SP 29B/43B USB CDC frames."""
+
+    def __init__(self, frame_size: int):
+        self.frame_size = int(frame_size)
+        self.buf = bytearray()
+        self.crc_errors = 0
+        self.resync_bytes = 0
+
+    def reset(self):
+        self.buf.clear()
+
+    def feed(self, data: bytes):
+        if not data:
+            return []
+        self.buf.extend(data)
+        frames = []
+        n = self.frame_size
+        while len(self.buf) >= 2:
+            if self.buf[0] != 0x53:
+                idx = self.buf.find(b'S', 1)
+                drop = len(self.buf) if idx < 0 else idx
+                del self.buf[:drop]
+                self.resync_bytes += drop
+                continue
+            if self.buf[1] != 0x50:
+                del self.buf[0:1]
+                self.resync_bytes += 1
+                continue
+            if len(self.buf) < n:
+                break
+            candidate = bytes(self.buf[:n])
+            expected = struct.unpack_from('<H', candidate, n - 2)[0]
+            if crc16(candidate[:-2]) == expected:
+                frames.append(candidate)
+                del self.buf[:n]
+            else:
+                self.crc_errors += 1
+                self.resync_bytes += 1
+                del self.buf[0:1]
+        if len(self.buf) == 1 and self.buf[0] != 0x53:
+            self.resync_bytes += 1
+            self.buf.clear()
+        return frames
 
 
 def resolve_serial_port(configured_port: str, by_id_globs=PREFERRED_BY_ID_GLOBS,
@@ -54,6 +106,7 @@ class SentryUSBBridge(Node):
         self.enable_drive = self.declare_parameter('enable_drive', False).value
         self.enable_autoaim = self.declare_parameter('enable_autoaim', False).value
         self.cmd_yaw_offset_deg = float(self.declare_parameter('cmd_yaw_offset_deg', 0.0).value)
+        self.sp_pty_path = str(self.declare_parameter('sp_pty_path', DEFAULT_SP_PTY_PATH).value).strip()
         self.autoaim_timeout = max(.02, float(self.declare_parameter('autoaim_timeout', .1).value))
         self.connection = None
         self.has_connected = False
@@ -65,6 +118,17 @@ class SentryUSBBridge(Node):
         self.odom_stamp = None
         self.parser = Parser()
         self.rmcv_parser = RMCVParser()
+        self.sp_rx_parser = SPStreamParser(SP_TELEMETRY_SIZE)
+        self.sp_tx_parser = SPStreamParser(SP_COMMAND_SIZE)
+        self.sp_master_fd = None
+        self.sp_slave_fd = None
+        self.sp_slave_name = ''
+        self.rx_sp_pose_count = 0
+        self.tx_sp_cmd_count = 0
+        self.last_sp_mode = 0
+        self.last_sp_bullet_count = 0
+        self.last_sp_cmd_mode = 0
+        self._init_sp_pty()
         self.clock = ClockSync()
         self.last_sample_us = None
         self.last_joint_stamp = None
@@ -81,6 +145,15 @@ class SentryUSBBridge(Node):
         self.last_pose_mode = 0
         self.last_robot_id = 0
         self.last_projectile_speed = 0.0
+        self.last_small_imu_sample_ms = None
+        self.last_small_imu_stamp = None
+        self.rx_small_imu_count = 0
+        self.last_small_imu_valid = False
+        self.last_small_imu_yaw_aligned = False
+        self.last_small_imu_valid_flags = 0
+        self.last_small_imu_quat = [1.0, 0.0, 0.0, 0.0]
+        self.last_small_imu_rpy = (0.0, 0.0, 0.0)
+        self.last_small_imu_gyro = [0.0, 0.0, 0.0]
         self.tx = bytearray()
         self.tx_started = 0.0
         self.command_due = 0.0
@@ -107,10 +180,14 @@ class SentryUSBBridge(Node):
             'tx_command': 0,
             'rx_feedback': 0,
             'rx_pose': 0,
+            'rx_small_imu': 0,
+            'rx_sp_pose': 0,
+            'tx_sp_cmd': 0,
             'tx_target': 0,
         }
         self.joint_pub = self.create_publisher(JointState, '/big_yaw/joint_states', 20)
         self.pose_pub = self.create_publisher(AutoAimPose, '/autoaim/pose', 20)
+        self.small_yaw_imu_pub = self.create_publisher(AutoAimPose, '/autoaim/small_yaw_imu', 20)
         self.status_pub = self.create_publisher(String, '/sentry/usb_bridge_status', 10)
         self.create_subscription(Twist, '/cmd_vel', self.receive_command, 1)
         self.create_subscription(Odometry, '/Odometry', self.receive_odometry, 1)
@@ -155,6 +232,7 @@ class SentryUSBBridge(Node):
         self.last_sample_us = self.last_joint_stamp = None
         self.yaw_at = float('-inf')
         self.last_pose_sample_ms = self.last_pose_stamp = None
+        self.last_small_imu_sample_ms = self.last_small_imu_stamp = None
 
     def drive_gate_reasons(self, now: float, now_ns: int):
         reasons = []
@@ -186,7 +264,62 @@ class SentryUSBBridge(Node):
         self._reset_mcu_session()
         self.parser = Parser()
         self.rmcv_parser = RMCVParser()
+        self.sp_rx_parser.reset()
+        self.sp_tx_parser.reset()
         self.get_logger().warning('USB disconnected: '+str(error), throttle_duration_sec=2.0)
+
+    def _init_sp_pty(self):
+        if not self.sp_pty_path:
+            return
+        master_fd, slave_fd = pty.openpty()
+        tty.setraw(master_fd)
+        tty.setraw(slave_fd)
+        os.set_blocking(master_fd, False)
+        slave_name = os.ttyname(slave_fd)
+        parent = os.path.dirname(self.sp_pty_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        tmp_link = f'{self.sp_pty_path}.tmp.{os.getpid()}'
+        try:
+            os.unlink(tmp_link)
+        except OSError:
+            pass
+        os.symlink(slave_name, tmp_link)
+        os.replace(tmp_link, self.sp_pty_path)
+        self.sp_master_fd = master_fd
+        self.sp_slave_fd = slave_fd
+        self.sp_slave_name = slave_name
+
+    def _drain_sp_pty_tx(self):
+        if self.sp_master_fd is None:
+            return
+        while True:
+            try:
+                chunk = os.read(self.sp_master_fd, 4096)
+            except BlockingIOError:
+                break
+            except OSError:
+                break
+            if not chunk:
+                break
+            for frame in self.sp_tx_parser.feed(chunk):
+                self.last_sp_cmd_mode = int(frame[2])
+                if self.connection is not None:
+                    self.tx.extend(frame)
+                    self.tx_sp_cmd_count += 1
+
+    def _forward_sp_rx_to_pty(self, raw: bytes):
+        if not raw:
+            return
+        for frame in self.sp_rx_parser.feed(raw):
+            self.rx_sp_pose_count += 1
+            self.last_sp_mode = int(frame[2])
+            self.last_sp_bullet_count = int(struct.unpack_from('<H', frame, 39)[0])
+            if self.sp_master_fd is not None:
+                try:
+                    os.write(self.sp_master_fd, frame)
+                except (BlockingIOError, OSError):
+                    pass
 
     def feedback(self, frame, now_ns, now):
         if frame.kind == SYNC_RESPONSE:
@@ -262,6 +395,7 @@ class SentryUSBBridge(Node):
             self.last_pose_valid_flags = 0
         msg.projectile_speed = frame.projectile_speed
         msg.mode, msg.robot_id = frame.mode, frame.robot_id
+        self._apply_cached_small_yaw_imu(msg)
         self.pose_pub.publish(msg)
         self.last_pose_stamp = stamp
         self.rx_pose_count += 1
@@ -269,11 +403,64 @@ class SentryUSBBridge(Node):
         self.last_robot_id = int(frame.robot_id)
         self.last_projectile_speed = float(frame.projectile_speed)
 
+    def _apply_cached_small_yaw_imu(self, msg: AutoAimPose):
+        msg.small_yaw_imu_valid = self.last_small_imu_valid
+        msg.small_yaw_imu_yaw_aligned = self.last_small_imu_yaw_aligned
+        msg.small_yaw_quaternion = list(self.last_small_imu_quat)
+        msg.small_yaw_imu_yaw = float(self.last_small_imu_rpy[0])
+        msg.small_yaw_imu_pitch = float(self.last_small_imu_rpy[1])
+        msg.small_yaw_imu_roll = float(self.last_small_imu_rpy[2])
+        msg.small_yaw_imu_gyro = list(self.last_small_imu_gyro)
+        msg.small_yaw_imu_sample_time_ms = int(self.last_small_imu_sample_ms or 0)
+        msg.small_yaw_imu_valid_flags = int(self.last_small_imu_valid_flags)
+
+    def small_yaw_imu_feedback(self, frame: SmallYawImuFrame, now_ns, now):
+        if (self.last_small_imu_sample_ms is not None and
+                frame.sample_time_ms < self.last_small_imu_sample_ms):
+            self._reset_mcu_session()
+        if (frame.sample_time_ms == self.last_small_imu_sample_ms and
+                int(frame.valid_flags) == self.last_small_imu_valid_flags):
+            return
+        self.last_small_imu_sample_ms = frame.sample_time_ms
+        stamp = self.clock.stamp(frame.sample_time_ms * 1000, now_ns, now)
+        if stamp is None or (self.last_small_imu_stamp is not None and stamp <= self.last_small_imu_stamp):
+            return
+        q = (frame.q_w, frame.q_x, frame.q_y, frame.q_z)
+        norm = math.sqrt(sum(value * value for value in q))
+        if norm < 1e-6:
+            return
+        quat = [float(value / norm) for value in q]
+        self.last_small_imu_valid = bool(frame.valid_flags & 0x0001)
+        self.last_small_imu_yaw_aligned = bool(frame.valid_flags & 0x0002)
+        self.last_small_imu_valid_flags = int(frame.valid_flags)
+        self.last_small_imu_quat = quat
+        self.last_small_imu_rpy = (float(frame.yaw), float(frame.pitch), float(frame.roll))
+        self.last_small_imu_gyro = [float(frame.gyro_x), float(frame.gyro_y), float(frame.gyro_z)]
+        msg = AutoAimPose()
+        msg.header.stamp = Time(nanoseconds=stamp).to_msg()
+        msg.header.frame_id = 'small_yaw_imu'
+        msg.sequence = frame.sequence
+        msg.mcu_sample_time_ms = frame.sample_time_ms
+        msg.yaw = math.degrees(frame.yaw)
+        msg.pitch = math.degrees(frame.pitch)
+        msg.roll = math.degrees(frame.roll)
+        msg.projectile_speed = self.last_projectile_speed
+        msg.mode = self.last_pose_mode
+        msg.robot_id = self.last_robot_id
+        msg.full_pose = False
+        self._apply_cached_small_yaw_imu(msg)
+        self.small_yaw_imu_pub.publish(msg)
+        self.last_small_imu_stamp = stamp
+        self.rx_small_imu_count += 1
+
     def build_status(self, now: float, now_ns: int) -> dict:
         dt = max(1e-3, now - self.status_window_at)
         tx_command_hz = round((self.tx_command_count - self._rate_prev['tx_command']) / dt, 1)
         rx_feedback_hz = round((self.rx_feedback_count - self._rate_prev['rx_feedback']) / dt, 1)
         rx_pose_hz = round((self.rx_pose_count - self._rate_prev['rx_pose']) / dt, 1)
+        rx_small_imu_hz = round((self.rx_small_imu_count - self._rate_prev['rx_small_imu']) / dt, 1)
+        rx_sp_pose_hz = round((self.rx_sp_pose_count - self._rate_prev['rx_sp_pose']) / dt, 1)
+        tx_sp_cmd_hz = round((self.tx_sp_cmd_count - self._rate_prev['tx_sp_cmd']) / dt, 1)
         tx_target_hz = round((self.tx_target_count - self._rate_prev['tx_target']) / dt, 1)
         drive_valid, drive_reasons = self.drive_gate_reasons(now, now_ns)
         clock_ok = (self.clock.offset_ns is not None) and ((now - self.clock.updated) <= 2.0)
@@ -307,6 +494,11 @@ class SentryUSBBridge(Node):
             'rx_pose_hz': rx_pose_hz,
             'full_pose': self.last_pose_full,
             'pose_valid_flags': self.last_pose_valid_flags,
+            'rx_small_imu_count': self.rx_small_imu_count,
+            'rx_small_imu_hz': rx_small_imu_hz,
+            'small_yaw_imu_valid': self.last_small_imu_valid,
+            'small_yaw_imu_yaw_aligned': self.last_small_imu_yaw_aligned,
+            'small_yaw_imu_valid_flags': self.last_small_imu_valid_flags,
             'pose_mode': self.last_pose_mode,
             'robot_id': self.last_robot_id,
             'projectile_speed': round(self.last_projectile_speed, 3),
@@ -322,6 +514,17 @@ class SentryUSBBridge(Node):
             'rmcv_length_errors': self.rmcv_parser.length_errors,
             'rmcv_validation_errors': self.rmcv_parser.validation_errors,
             'rmcv_resync_bytes': self.rmcv_parser.resync_bytes,
+            'sp_pty_path': self.sp_pty_path,
+            'sp_pty_target': self.sp_slave_name,
+            'rx_sp_pose_count': self.rx_sp_pose_count,
+            'rx_sp_pose_hz': rx_sp_pose_hz,
+            'tx_sp_cmd_count': self.tx_sp_cmd_count,
+            'tx_sp_cmd_hz': tx_sp_cmd_hz,
+            'sp_mode': self.last_sp_mode,
+            'sp_bullet_count': self.last_sp_bullet_count,
+            'sp_cmd_mode': self.last_sp_cmd_mode,
+            'sp_rx_crc_errors': self.sp_rx_parser.crc_errors,
+            'sp_tx_crc_errors': self.sp_tx_parser.crc_errors,
         }
 
     def publish_status(self, now: float, now_ns: int):
@@ -334,6 +537,9 @@ class SentryUSBBridge(Node):
             'tx_command': self.tx_command_count,
             'rx_feedback': self.rx_feedback_count,
             'rx_pose': self.rx_pose_count,
+            'rx_small_imu': self.rx_small_imu_count,
+            'rx_sp_pose': self.rx_sp_pose_count,
+            'tx_sp_cmd': self.tx_sp_cmd_count,
             'tx_target': self.tx_target_count,
         }
 
@@ -370,9 +576,12 @@ class SentryUSBBridge(Node):
                 self.rx_bytes += len(received)
             for frame in self.parser.feed(received):
                 self.feedback(frame, now_ns, now)
+            self._forward_sp_rx_to_pty(received)
             for frame in self.rmcv_parser.feed(received):
                 if isinstance(frame, (PoseFrame, FullPoseFrame)):
                     self.pose_feedback(frame, now_ns, now)
+                elif isinstance(frame, SmallYawImuFrame):
+                    self.small_yaw_imu_feedback(frame, now_ns, now)
             if self.tx:
                 if now-self.tx_started > .1:
                     self.tx_blocked_count += 1
@@ -382,6 +591,7 @@ class SentryUSBBridge(Node):
                         self.status_due = advance_due(self.status_due, now, .5)
                         self.publish_status(now, now_ns)
                     return
+            self._drain_sp_pty_tx()
             if now >= self.command_due:
                 self.command_due = advance_due(self.command_due, now, .02)
                 valid, _ = self.drive_gate_reasons(now, now_ns)
@@ -423,61 +633,6 @@ class SentryUSBBridge(Node):
         if now >= self.status_due:
             self.status_due = advance_due(self.status_due, now, .5)
             self.publish_status(now, now_ns)
-        try:
-            if self.connection is None:
-                if now < self.retry_at:
-                    return
-                self.connection = serial.Serial(self.port, 115200, timeout=0, write_timeout=0, exclusive=True)
-                self.connection.reset_input_buffer()
-                self.sync_at = float('-inf')
-                self.command_due = 0.0
-                self.aim_due = 0.0
-            now_ns = self.get_clock().now().nanoseconds
-            received = self.connection.read(4096)
-            for frame in self.parser.feed(received):
-                self.feedback(frame, now_ns, now)
-            for frame in self.rmcv_parser.feed(received):
-                if isinstance(frame, (PoseFrame, FullPoseFrame)):
-                    self.pose_feedback(frame, now_ns, now)
-            if self.tx:
-                if now-self.tx_started > .1:
-                    raise serial.SerialException('TX blocked; discard queued command')
-                sent = self.connection.write(self.tx)
-                del self.tx[:sent]
-                if self.tx:
-                    return
-            if now >= self.command_due:
-                self.command_due = now+.02
-                odom_age = float('inf') if self.odom_stamp is None else (now_ns-self.odom_stamp)*1e-9
-                valid = (self.enable_drive and now-self.command_at <= .2 and now-self.odom_at <= .2 and
-                         now-self.yaw_at <= .2 and -.02 <= odom_age <= .2 and now-self.clock.updated <= 2.0)
-                command = self.command if valid else (0.0, 0.0, 0.0)
-                self.tx.extend(Frame(COMMAND, self.sequence, now_ns//1000, command,
-                                     VALID if valid else 0).encode())
-                self.sequence = (self.sequence+1) & 0xffffffff
-                if now-self.sync_at >= .5:
-                    self.sync_sequence = (self.sync_sequence+1) & 0xffffffff
-                    self.clock.request(self.sync_sequence, now_ns, now)
-                    self.tx.extend(Frame(SYNC_REQUEST, self.sync_sequence, now_ns//1000).encode())
-                    self.sync_at = now
-            if now >= self.aim_due:
-                self.aim_due = now+.01
-                live = self.enable_autoaim and now-self.target_at <= self.autoaim_timeout
-                source = self.target if live else TargetFrame(0)
-                target = TargetFrame(self.aim_sequence, source.yaw, source.pitch,
-                                     source.yaw_speed, source.pitch_speed,
-                                     source.yaw_acc, source.pitch_acc, source.distance,
-                                     source.shoot if live else 0,
-                                     source.target_id if live else 0)
-                self.tx.extend(target.encode())
-                self.aim_sequence = (self.aim_sequence+1) & 0xff
-            if not self.tx:
-                return
-            self.tx_started = now
-            sent = self.connection.write(self.tx)
-            del self.tx[:sent]
-        except (serial.SerialException, OSError) as error:
-            self.disconnect(error)
 
     def close(self):
         if self.connection is not None:
@@ -489,6 +644,20 @@ class SentryUSBBridge(Node):
             except (serial.SerialException, OSError):
                 pass
             self.connection.close()
+        if self.sp_pty_path and self.sp_slave_name:
+            try:
+                if os.path.islink(self.sp_pty_path) and os.readlink(self.sp_pty_path) == self.sp_slave_name:
+                    os.unlink(self.sp_pty_path)
+            except OSError:
+                pass
+        for fd_attr in ('sp_master_fd', 'sp_slave_fd'):
+            fd = getattr(self, fd_attr, None)
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                setattr(self, fd_attr, None)
 
 
 def main():

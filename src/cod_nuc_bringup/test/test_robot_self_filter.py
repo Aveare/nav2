@@ -160,13 +160,13 @@ def test_3d_multiframe_self_filter_tracks_rotating_turret_and_preserves_near_obs
     base_from_sensor = base_from_big_yaw @ big_yaw_from_sensor
 
     # Points in sensor (=big_yaw_link) coordinates:
-    # 1. Gun barrel protrusion at +0.42m along big_yaw +X, z=0.40m -> MUST be filtered as self
-    # 2. Rear chassis corner at base_link (-0.45, -0.10, 0.10) => in big_yaw (-0.10, +0.45, 0.10) -> MUST be filtered as self
+    # 1. Gun barrel protrusion at +0.40m along big_yaw +X, z=0.40m -> MUST be filtered as self
+    # 2. Rear chassis corner at base_link (-0.33, -0.10, 0.10) => in big_yaw (-0.10, +0.33, 0.10) -> MUST be filtered as self
     # 3. Close external obstacle right beside turret at big_yaw (0.0, -0.48, 0.35) -> base_link (+0.48, 0.0, 0.35), outside all 3D boxes -> MUST BE KEPT!
     # 4. Close external low obstacle in front of chassis at base_link (+0.52, 0.0, 0.12) => big_yaw (0.0, -0.52, 0.12) -> MUST BE KEPT!
     pts = [
-        (0.42, 0.0, 0.40, 1),    # barrel (self in big_yaw_link)
-        (-0.10, 0.45, 0.10, 2),  # rear chassis corner (self in base_link)
+        (0.40, 0.0, 0.40, 1),    # barrel (self in big_yaw_link)
+        (-0.10, 0.33, 0.10, 2),  # rear chassis corner (self in base_link)
         (0.0, -0.48, 0.35, 3),   # close external obstacle beside turret (KEEP!)
         (0.0, -0.52, 0.12, 4),   # close external low obstacle in front of chassis (KEEP!)
     ]
@@ -196,13 +196,13 @@ def test_combine_radius_and_footprint_uses_union():
 
 def test_time_sliced_base_tf_compensates_intra_scan_yaw():
     from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
-    # Slice 0 at yaw=0 deg: point (-0.42, 0.0, 0.10) is inside chassis_lower_box [-0.44, 0.42] -> filtered!
-    # Slice 1 at yaw=90 deg: point (0.0, 0.42, 0.10) rotates to base (-0.42, 0.0, 0.10) -> ALSO filtered!
+    # Slice 0 at yaw=0 deg: point (-0.33, 0.0, 0.10) is inside chassis_lower_box ±0.340 -> filtered!
+    # Slice 1 at yaw=90 deg: point (0.0, 0.33, 0.10) rotates to base (-0.33, 0.0, 0.10) -> ALSO filtered!
     # Slice 1 at yaw=90 deg: point (0.0, -0.55, 0.10) rotates to base (+0.55, 0.0, 0.10) -> KEPT!
     yaw90 = math.radians(90.0)
     m0 = np.eye(4)
     m1 = transform([0.0, 0.0, 0.0], [0.0, 0.0, math.sin(yaw90 / 2), math.cos(yaw90 / 2)])
-    msg = cloud([(-0.42, 0.0, 0.10, 1), (0.0, 0.42, 0.10, 2), (0.0, -0.55, 0.10, 3)])
+    msg = cloud([(-0.33, 0.0, 0.10, 1), (0.0, 0.33, 0.10, 2), (0.0, -0.55, 0.10, 3)])
     slices = [(m0, np.array([True, False, False])), (m1, np.array([False, True, True]))]
     out, diag = filter_cloud(
         msg, m0, 0.34,
@@ -279,14 +279,14 @@ def test_cached_ground_plane_fallback_prevents_moving_floor_dump():
 
 def test_front_corner_and_small_yaw_barrel_sweep_filtered():
     from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
-    # Front chassis corner at (+0.42, +0.43, 0.15), deck at (+0.38, 0.0, 0.26),
-    # deflected small-yaw barrel at (+0.36, +0.20, 0.42),
-    # PLUS near-wheel real obstacle at (+0.48, 0.0, 0.15) that MUST BE PRESERVED!
+    # Front chassis corner at (+0.32, +0.32, 0.15), deck at (+0.33, 0.0, 0.20),
+    # barrel at (+0.36, +0.12, 0.42),
+    # PLUS near-wheel real obstacle at (+0.40, 0.0, 0.15) that MUST BE PRESERVED!
     msg = cloud([
-        (0.42, 0.43, 0.15, 1),
-        (0.38, 0.00, 0.26, 2),
-        (0.36, 0.20, 0.42, 3),
-        (0.48, 0.00, 0.15, 4),
+        (0.32, 0.32, 0.15, 1),
+        (0.33, 0.00, 0.20, 2),
+        (0.36, 0.12, 0.42, 3),
+        (0.40, 0.00, 0.15, 4),
     ])
     out, diag = filter_cloud(
         msg, np.eye(4), 0.34,
@@ -297,7 +297,30 @@ def test_front_corner_and_small_yaw_barrel_sweep_filtered():
     assert out.width == 1
     assert diag['stats']['self_filtered_points'] == 3
     assert diag['stats']['residual_inside_nav_footprint'] == 0
-    assert diag['stats']['nearest_obstacle_dist_m'] == 0.48
+    assert diag['stats']['nearest_obstacle_dist_m'] == 0.40
+
+
+def test_near_field_5_to_8cm_obstacle_is_kept():
+    from robot_self_filter import DEFAULT_SELF_FILTER_PRIMITIVES
+    # 650 mm chassis half-width is 0.325 m. Obstacles 5 cm and 8 cm outside the body
+    # sit at 0.375 m and 0.405 m and must remain in the navigation cloud.
+    msg = cloud([
+        (0.32, 0.00, 0.12, 1),
+        (0.375, 0.00, 0.12, 2),
+        (0.405, 0.00, 0.12, 3),
+        (0.00, 0.390, 0.18, 4),
+    ])
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.34,
+        self_primitives=DEFAULT_SELF_FILTER_PRIMITIVES,
+        frame_transforms={'base_link': np.eye(4), 'big_yaw_link': np.eye(4), 'livox_frame': np.eye(4)},
+        return_diagnostics=True,
+    )
+    assert diag['stats']['self_filtered_points'] == 1
+    assert out.width == 3
+    assert diag['stats']['nearest_obstacle_dist_m'] == 0.375
+    kept = [struct.unpack_from('<fffI', out.data, i * 16)[3] for i in range(out.width)]
+    assert kept == [2, 3, 4]
 
 
 def test_livox_tag_and_near_halo_ghost_rejection_preserves_dense_near_obstacle():
@@ -419,3 +442,59 @@ def test_voxel_centroid_sharpen_reduces_surface_noise():
     assert len(out) == 2
     wall = out[np.argmin(np.abs(out[:, 0] - 1.0))]
     assert math.isclose(wall[0], 1.004, abs_tol=1e-6)
+
+
+def test_2mm_sharpen_and_near_passthrough_keep_3mm_surface_gap():
+    from robot_self_filter import voxel_centroid_sharpen
+    # Two faces 3 mm apart at 0.55 m collapse inside a 5 mm leaf but stay distinct at 2 mm.
+    pts = np.array([
+        [0.550, 0.0, 0.20],
+        [0.553, 0.0, 0.20],
+        [2.000, 0.0, 0.20],
+        [2.001, 0.0, 0.20],
+    ], dtype=np.float64)
+    merged = voxel_centroid_sharpen(pts, leaf_size=0.005)
+    fine = voxel_centroid_sharpen(pts, leaf_size=0.002)
+    assert len(merged) == 2
+    assert len(fine) == 3
+    raw_near = voxel_centroid_sharpen(
+        pts, leaf_size=0.005, passthrough_range=1.2, origin=np.zeros(3))
+    near = raw_near[np.linalg.norm(raw_near, axis=1) < 1.0]
+    assert len(near) == 2
+    assert sorted(near[:, 0].tolist()) == pytest.approx([0.550, 0.553], abs=1e-9)
+
+
+def test_mid_edge_skips_near_field_so_sparse_face_stays():
+    from robot_self_filter import filter_cloud
+    # Four points at 0.60 m are sparse enough for mid-edge (min 6) to delete, but must
+    # remain as a near obstacle once mid-edge starts at 1.2 m.
+    pts = [(0.60, 0.00, 0.20, 1), (0.60, 0.02, 0.20, 2),
+           (0.62, 0.00, 0.22, 3), (0.62, 0.02, 0.22, 4)]
+    msg = cloud(pts)
+    wiped, wiped_diag = filter_cloud(
+        msg, np.eye(4), 0.34,
+        enable_outlier_filter=True,
+        outlier_cell_size=0.045,
+        outlier_min_neighbors=3,
+        near_halo_radius=0.0,
+        mid_edge_radius=3.0,
+        mid_edge_cell_size=0.040,
+        mid_edge_min_neighbors=6,
+        mid_edge_min_range=0.0,
+        return_diagnostics=True,
+    )
+    assert wiped.width == 0
+    kept, kept_diag = filter_cloud(
+        msg, np.eye(4), 0.34,
+        enable_outlier_filter=True,
+        outlier_cell_size=0.045,
+        outlier_min_neighbors=3,
+        near_halo_radius=0.0,
+        mid_edge_radius=3.0,
+        mid_edge_cell_size=0.040,
+        mid_edge_min_neighbors=6,
+        mid_edge_min_range=1.2,
+        return_diagnostics=True,
+    )
+    assert kept.width == 4
+    assert kept_diag['stats']['nearest_obstacle_dist_m'] == pytest.approx(0.60, abs=1e-3)

@@ -8,12 +8,13 @@ can block the other, while sharing a single USB CDC owner (sentry_usb_bridge.py)
 import csv
 import json
 import math
+import os
 import pathlib
 import threading
 import time
 
 import rclpy
-from action_msgs.msg import GoalStatus
+from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry
@@ -34,6 +35,9 @@ class SentryAsyncWorkflow(Node):
         self.patrol_loop = bool(self.declare_parameter('patrol_loop', True).value)
         self.autoaim_timeout_s = max(0.05, float(self.declare_parameter('autoaim_timeout_s', 0.15).value))
         self.nav_server_name = str(self.declare_parameter('nav_action_name', 'navigate_to_pose').value)
+        self.goal_state_file = str(
+            self.declare_parameter('goal_state_file', '/tmp/sentry_nav_goal_state.json').value
+        ).strip()
 
         # Independent callback groups so auto-aim callbacks never wait on Nav2 action callbacks.
         self.nav_cb_group = ReentrantCallbackGroup()
@@ -53,6 +57,16 @@ class SentryAsyncWorkflow(Node):
         self.nav_goals_sent = 0
         self.nav_goals_succeeded = 0
         self.nav_goals_failed = 0
+        self.goal_reached = False
+        self.navigating = False
+        self.goal_seq = 0
+        self.goal_source = 'init'
+        self._action_states = {
+            'navigate_to_pose': {'active': False, 'last_done_id': None},
+            'navigate_through_poses': {'active': False, 'last_done_id': None},
+            'follow_waypoints': {'active': False, 'last_done_id': None},
+        }
+        self._outer_nav_busy_until = float('-inf')
         self.waypoints = self._load_waypoints(self.waypoints_file) if self.waypoints_file else []
         self.waypoint_idx = 0
 
@@ -97,6 +111,21 @@ class SentryAsyncWorkflow(Node):
         )
         self.create_subscription(
             PoseStamped, '/sentry/nav_goal', self._on_external_goal, 5, callback_group=self.nav_cb_group
+        )
+        self.create_subscription(
+            GoalStatusArray, '/navigate_to_pose/_action/status',
+            lambda msg: self._on_action_status('navigate_to_pose', msg),
+            10, callback_group=self.nav_cb_group
+        )
+        self.create_subscription(
+            GoalStatusArray, '/navigate_through_poses/_action/status',
+            lambda msg: self._on_action_status('navigate_through_poses', msg),
+            10, callback_group=self.nav_cb_group
+        )
+        self.create_subscription(
+            GoalStatusArray, '/follow_waypoints/_action/status',
+            lambda msg: self._on_action_status('follow_waypoints', msg),
+            10, callback_group=self.nav_cb_group
         )
 
         # Auto-aim subscriptions (isolated callback group)
@@ -190,7 +219,60 @@ class SentryAsyncWorkflow(Node):
             self.target_distance = round(float(msg.distance), 3)
 
     def _on_external_goal(self, pose_msg: PoseStamped):
+        with self._lock:
+            self.goal_reached = False
+            self.navigating = True
+            self.goal_source = 'external_goal_sent'
         self._send_nav_goal_async(pose_msg)
+
+    def _on_action_status(self, action_name: str, msg: GoalStatusArray):
+        status_list = list(getattr(msg, 'status_list', []) or [])
+        now = self._now()
+        active_statuses = (
+            GoalStatus.STATUS_ACCEPTED,
+            GoalStatus.STATUS_EXECUTING,
+            GoalStatus.STATUS_CANCELING,
+        )
+        with self._lock:
+            entry = self._action_states[action_name]
+            is_active = any(s.status in active_statuses for s in status_list)
+            entry['active'] = is_active
+            any_active = any(v['active'] for v in self._action_states.values()) or (
+                self.nav_state in ('SENDING', 'NAVIGATING')
+            )
+            self.navigating = any_active
+            if action_name in ('navigate_through_poses', 'follow_waypoints') and is_active:
+                self._outer_nav_busy_until = now + 1.5
+                self.goal_reached = False
+                self.goal_source = f'{action_name}:active'
+                return
+            if is_active:
+                self.goal_reached = False
+                self.goal_source = f'{action_name}:active'
+                return
+            if not status_list:
+                return
+            last = status_list[-1]
+            goal_uuid = bytes(last.goal_info.goal_id.uuid)
+            if goal_uuid == entry['last_done_id']:
+                return
+            entry['last_done_id'] = goal_uuid
+            # Ignore intermediate navigate_to_pose completions driven by waypoint_follower/nav_through_poses.
+            if action_name == 'navigate_to_pose' and (
+                self._action_states['follow_waypoints']['active']
+                or self._action_states['navigate_through_poses']['active']
+                or now <= self._outer_nav_busy_until
+            ):
+                return
+            if last.status == GoalStatus.STATUS_SUCCEEDED:
+                self.goal_reached = True
+                self.navigating = False
+                self.goal_seq += 1
+                self.goal_source = f'{action_name}:succeeded'
+            elif last.status in (GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_ABORTED):
+                self.goal_reached = False
+                self.navigating = False
+                self.goal_source = f'{action_name}:status_{int(last.status)}'
 
     def _patrol_tick(self):
         if not self.auto_patrol or not self.waypoints:
@@ -267,11 +349,36 @@ class SentryAsyncWorkflow(Node):
             if status == GoalStatus.STATUS_SUCCEEDED:
                 self.nav_state = 'SUCCEEDED'
                 self.nav_goals_succeeded += 1
+                self.goal_reached = True
+                self.goal_seq += 1
+                self.goal_source = 'workflow_client:succeeded'
             elif status == GoalStatus.STATUS_CANCELED:
                 self.nav_state = 'CANCELED'
+                self.goal_reached = False
+                self.goal_source = 'workflow_client:canceled'
             else:
                 self.nav_state = 'ABORTED'
                 self.nav_goals_failed += 1
+                self.goal_reached = False
+                self.goal_source = 'workflow_client:aborted'
+
+    def _write_goal_state_file(self, reached: bool, navigating: bool, seq: int, source: str):
+        if not self.goal_state_file:
+            return
+        payload = {
+            'goal_reached': bool(reached),
+            'navigating': bool(navigating),
+            'seq': int(seq),
+            'source': str(source),
+            'wall_s': round(time.time(), 3),
+        }
+        tmp_path = f'{self.goal_state_file}.tmp.{os.getpid()}'
+        try:
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                json.dump(payload, f, separators=(',', ':'))
+            os.replace(tmp_path, self.goal_state_file)
+        except OSError:
+            pass
 
     def _publish_status(self):
         now = self._now()
@@ -286,6 +393,10 @@ class SentryAsyncWorkflow(Node):
             bridge = self.bridge_status if (bridge_fresh and isinstance(self.bridge_status, dict)) else None
             payload = {
                 'nav_state': self.nav_state,
+                'goal_reached': self.goal_reached,
+                'navigating': self.navigating,
+                'goal_seq': self.goal_seq,
+                'goal_source': self.goal_source,
                 'nav_server_ready': self.nav_client.server_is_ready(),
                 'nav_goals_sent': self.nav_goals_sent,
                 'nav_goals_succeeded': self.nav_goals_succeeded,
@@ -325,6 +436,9 @@ class SentryAsyncWorkflow(Node):
         msg = String()
         msg.data = json.dumps(payload, ensure_ascii=False)
         self.status_pub.publish(msg)
+        self._write_goal_state_file(
+            payload['goal_reached'], payload['navigating'], payload['goal_seq'], payload['goal_source']
+        )
 
 
 def main():

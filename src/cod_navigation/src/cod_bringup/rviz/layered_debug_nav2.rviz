@@ -207,7 +207,7 @@ Visualization Manager:
       Position Transformer: XYZ
       Selectable: false
       Size (Pixels): 2
-      Size (m): 0.005
+      Size (m): 0.002
       Style: Points
       Topic:
         Depth: 5

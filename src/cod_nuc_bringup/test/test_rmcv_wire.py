@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
-from rmcv_wire import FullPoseFrame, Parser, PoseFrame, TargetFrame, crc8, crc16, valid_target
+from rmcv_wire import FullPoseFrame, Parser, PoseFrame, SmallYawImuFrame, TargetFrame, crc8, crc16, valid_target
 
 
 class RMCVWireTest(unittest.TestCase):
@@ -53,6 +53,35 @@ class RMCVWireTest(unittest.TestCase):
 
         invalid = bytearray(raw)
         invalid[55:57] = (0xfc00).to_bytes(2, 'little')
+        invalid[-2:] = crc16(invalid[:-2]).to_bytes(2, 'little')
+        bad_parser = Parser()
+        self.assertEqual(bad_parser.feed(invalid), [])
+        self.assertEqual(bad_parser.validation_errors, 1)
+
+    def test_small_yaw_imu_layout_fragmentation_and_crc(self):
+        imu = SmallYawImuFrame(
+            42, 1.0, 0.0, 0.0, 0.0, .5, -.25, .125, .1, -.2, .3, 4321, 0x0003)
+        raw = imu.encode()
+        self.assertEqual(len(raw), 55)
+        self.assertEqual(raw[5:7], bytes((0x27, 0x10)))
+        self.assertEqual(crc16(raw[:-2]), int.from_bytes(raw[-2:], 'little'))
+        parser = Parser()
+        frames = []
+        for index in range(0, len(raw), 4):
+            frames.extend(parser.feed(raw[index:index + 4]))
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(frames[0].sequence, 42)
+        self.assertAlmostEqual(frames[0].yaw, .5, places=6)
+        self.assertAlmostEqual(frames[0].pitch, -.25, places=6)
+        self.assertAlmostEqual(frames[0].roll, .125, places=6)
+        self.assertAlmostEqual(frames[0].gyro_x, .1, places=6)
+        self.assertAlmostEqual(frames[0].gyro_y, -.2, places=6)
+        self.assertAlmostEqual(frames[0].gyro_z, .3, places=6)
+        self.assertEqual(frames[0].sample_time_ms, 4321)
+        self.assertEqual(frames[0].valid_flags, 0x0003)
+
+        invalid = bytearray(raw)
+        invalid[51:53] = (0x0004).to_bytes(2, 'little')
         invalid[-2:] = crc16(invalid[:-2]).to_bytes(2, 'little')
         bad_parser = Parser()
         self.assertEqual(bad_parser.feed(invalid), [])

@@ -13,7 +13,7 @@ from rm_interfaces.msg import AutoAimTarget
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
 from sentry_usb_bridge import SentryUSBBridge, resolve_serial_port
 from nav_wire import Parser, Frame, COMMAND, FEEDBACK, SYNC_RESPONSE
-from rmcv_wire import Parser as RMCVParser, FullPoseFrame, PoseFrame, TargetFrame
+from rmcv_wire import Parser as RMCVParser, FullPoseFrame, PoseFrame, SmallYawImuFrame, TargetFrame, crc16
 
 
 class USBBridgeTest(unittest.TestCase):
@@ -21,7 +21,9 @@ class USBBridgeTest(unittest.TestCase):
         self.master, slave = os.openpty()
         self.slave = slave
         os.set_blocking(self.master, False)
-        rclpy.init(args=['--ros-args', '-p', 'port:='+os.ttyname(slave)])
+        self.sp_pty_dir = tempfile.TemporaryDirectory()
+        self.sp_pty_path = str(Path(self.sp_pty_dir.name) / 'sp_gimbal_pty')
+        rclpy.init(args=['--ros-args', '-p', 'port:='+os.ttyname(slave), '-p', 'sp_pty_path:='+self.sp_pty_path])
         self.node = SentryUSBBridge()
         self.parser = Parser()
         self.rmcv_parser = RMCVParser()
@@ -32,6 +34,7 @@ class USBBridgeTest(unittest.TestCase):
         rclpy.shutdown()
         os.close(self.master)
         os.close(self.slave)
+        self.sp_pty_dir.cleanup()
 
     def read_bytes(self):
         time.sleep(.002)
@@ -184,6 +187,21 @@ class USBBridgeTest(unittest.TestCase):
         self.assertEqual(status['robot_id'], 107)
         self.assertEqual(status['rx_full_pose_count'], 1)
 
+        small_imu = SmallYawImuFrame(
+            5, 1.0, 0.0, 0.0, 0.0, 0.25, -0.1, 0.05, 0.1, -0.2, 0.3, 2505, 0x0003).encode()
+        os.write(self.master, small_imu[:19])
+        self.node.poll()
+        self.assertEqual(self.node.rx_small_imu_count, 0)
+        os.write(self.master, small_imu[19:])
+        self.node.poll()
+        self.assertEqual(self.node.rx_small_imu_count, 1)
+        self.assertTrue(self.node.last_small_imu_valid)
+        self.assertTrue(self.node.last_small_imu_yaw_aligned)
+        status = self.node.build_status(time.monotonic(), now_ns)
+        self.assertEqual(status['rx_small_imu_count'], 1)
+        self.assertTrue(status['small_yaw_imu_valid'])
+        self.assertTrue(status['small_yaw_imu_yaw_aligned'])
+
         self.node.last_sample_us = 9999999
         self.node.pose_feedback(
             FullPoseFrame(13, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
@@ -194,6 +212,40 @@ class USBBridgeTest(unittest.TestCase):
 
         self.node.disconnect(OSError('simulated unplug'))
         self.assertEqual(self.node.reconnect_count, 1)
+
+    def test_sp_pty_bidirectional_passthrough(self):
+        import struct
+        self.node.poll()
+        _ = self.read_bytes()
+        self.assertTrue(os.path.islink(self.sp_pty_path))
+        pty_fd = os.open(self.sp_pty_path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            # 43B SpGimbalToVision: STM32 -> PTY
+            body_rx = struct.pack('<2sBfffffffffH', b'SP', 1, 1.0, 0.0, 0.0, 0.0, 0.1, 0.2, -0.1, 0.0, 24.0, 7)
+            frame_rx = body_rx + struct.pack('<H', crc16(body_rx))
+            self.assertEqual(len(frame_rx), 43)
+            os.write(self.master, frame_rx[:19])
+            self.node.poll()
+            self.assertEqual(self.node.rx_sp_pose_count, 0)
+            os.write(self.master, frame_rx[19:])
+            self.node.poll()
+            self.assertEqual(self.node.rx_sp_pose_count, 1)
+            self.assertEqual(self.node.last_sp_bullet_count, 7)
+            self.assertEqual(os.read(pty_fd, 128), frame_rx)
+
+            # 29B SpVisionToGimbal: PTY -> STM32
+            body_tx = struct.pack('<2sBffffff', b'SP', 2, 0.5, 0.1, 0.0, -0.1, 0.0, 0.0)
+            frame_tx = body_tx + struct.pack('<H', crc16(body_tx))
+            self.assertEqual(len(frame_tx), 29)
+            os.write(pty_fd, frame_tx)
+            time.sleep(.005)
+            self.node.poll()
+            wire_out = self.read_bytes()
+            self.assertIn(frame_tx, wire_out)
+            self.assertEqual(self.node.tx_sp_cmd_count, 1)
+            self.assertEqual(self.node.last_sp_cmd_mode, 2)
+        finally:
+            os.close(pty_fd)
 
 
 if __name__ == '__main__':
