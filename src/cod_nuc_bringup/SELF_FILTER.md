@@ -26,9 +26,12 @@ now sets `range_min=0.0` so it adds no radial blind region beyond body exclusion
 and the sensor's own measurement limits. Separately launched Nav2 sessions must
 also use `/livox/lidar_filtered` for both STVL observation sources.
 
-`/livox/obstacle_cloud` is visualization only. Within 1.2 m the fused points
-are published raw; beyond that they are centroid-averaged on a 2 mm leaf.
+`/livox/obstacle_cloud` is visualization only, cropped to a 10 m radius.
+Within 1.2 m the current frame is published raw. Beyond 1.2 m, about 1 s of
+odom-aligned frames are stacked so 8–10 m walls keep near-field density.
 Mid-edge blooming trim starts at 1.2 m so near faces are not thinned.
+Outlier density culling only runs inside 4 m; beyond that Mid-360 returns
+are too sparse for a 4.5 cm / 3-neighbor gate and real distant walls vanish.
 
 ## Stationary test and fix, 2026-12-05
 

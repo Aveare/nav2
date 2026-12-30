@@ -102,7 +102,7 @@ controller_server:
       vy_max: 0.28
       wz_max: 0.48
 
-      vx_min: -0.28
+      vx_min: 0.0 # 禁止倒车：规划对时仍倒着走，是全向MPPI用-vx沿路径跟
       vy_min: -0.28
       wz_min: -0.48
 
@@ -301,7 +301,7 @@ global_costmap:
         mark_threshold: 1      # 全局层要求>=2体素才标致死：杜绝1帧单点闪烁导致全局路线180度反复翻面
         update_footprint_enabled: true
         combination_method: 0      # 0=override：实测空闲射线可覆盖陈旧静态地图残留占用，未观测区(NO_INFORMATION)保留静态墙体
-        obstacle_range: 4.5    #meters
+        obstacle_range: 10.0    #meters
         origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
         transform_tolerance: 0.4    # seconds
@@ -315,8 +315,8 @@ global_costmap:
           marking: true
           clearing: true
 
-          obstacle_range: 5.0
-          raytrace_range: 5.5
+          obstacle_range: 10.0
+          raytrace_range: 11.0
 
           min_obstacle_height: 0.03     # 3cm以上全检，完整保留低矮障碍边缘
           max_obstacle_height: 0.75     # 仅投影机器人碰撞高度内障碍物

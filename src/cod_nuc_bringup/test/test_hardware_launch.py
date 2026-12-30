@@ -48,6 +48,9 @@ class HardwareLaunchTest(unittest.TestCase):
                     params = evaluate_parameters(context, node._Node__parameters)[0]
                     if executable == 'robot_self_filter.py':
                         self.assertEqual(params['footprint'], context.launch_configurations['footprint'])
+                        self.assertAlmostEqual(params['obstacle_cloud_max_range'], 10.0)
+                        self.assertAlmostEqual(params['outlier_max_range'], 4.0)
+                        self.assertEqual(params['obstacle_fusion_frames'], 10)
                     else:
                         self.assertEqual(params['range_min'], 0.0)
                         self.assertAlmostEqual(params['min_height'], 0.05)
@@ -67,7 +70,7 @@ class HardwareLaunchTest(unittest.TestCase):
                                 self.assertAlmostEqual(p['robot_radius'], .5)
                                 self.assertEqual(p['stvl_voxel_layer']['observation_sources'], 'livox_source')
                                 self.assertEqual(p['stvl_voxel_layer']['livox_source']['topic'], '/livox/lidar_filtered')
-                            self.assertEqual(params['velocity_smoother']['ros__parameters']['max_velocity'], [.25, .25, .5])
+                            self.assertEqual(params['velocity_smoother']['ros__parameters']['max_velocity'], [.35, .35, .5])
                             self.assertAlmostEqual(params['local_costmap']['local_costmap']['ros__parameters']['resolution'], .003)
                             self.assertAlmostEqual(params['behavior_server']['ros__parameters']['robot_radius'], .5)
                         finally:

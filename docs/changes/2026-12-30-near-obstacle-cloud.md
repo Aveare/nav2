@@ -20,13 +20,17 @@
 - `src/cod_nuc_bringup/scripts/robot_self_filter.py`
   - 底盘自过滤收到 `±0.340 m`（650 mm + 1.5 cm），云台柱收到 `0.28 m`
   - 近场光晕半径收到 `0.42 m`
-  - `/livox/obstacle_cloud`：1.2 m 内原样保留融合点，更远处 2 mm 体素质心；1.2 m 内不再做 mid-edge 抽稀
+  - `/livox/obstacle_cloud`：半径 10 m；1.2 m 内只用当前帧，1.2–10 m 叠约 10 帧 odom 对齐点，远处墙面密度接近近场；位姿跳变才清空历史
+  - 离群点密度过滤只在 4 m 内生效；4–10 m 稀疏回波不再被 4.5 cm/3 邻域删掉
 - `src/cod_navigation/src/cod_bringup/params/singlenav2_params.yaml` / `multiplenav2_params.yaml`
   - 近距碰撞余量 `10 cm`
   - 局部分辨率 `3 mm`，STVL 体素 `5 mm`（避免 3 mm 在 odom 大坐标下 PCL 溢出）
   - 局部膨胀 `14 cm`、衰减 22：给 MPPI 势场绕多障碍/S弯/移动障碍，又不会涂成 80 cm 圆饼
   - 全局膨胀 `18 cm`；无进展恢复 `6 s`，避免顶推烧电机
   - 四角靠 `consider_footprint` + 10 cm 余量
+  - MPPI `vx_min: 0`：禁止倒车，规划正确时不再用负 vx 沿路径倒着跟
+  - 线速度升到下位机上限 `0.35 m/s`（MPPI + velocity_smoother）
+  - 全局 Livox STVL `obstacle_range` 10 m、`raytrace_range` 11 m（局部代价图仍是 3 m 窗口，不放大）
 - 行为树重规划 `5 Hz`（单点原先 0.5 Hz 跟不上移动障碍）
 - 多车 yaml 默认 footprint 改为 650 mm；全局更新 5 Hz；RealSense `voxel_min_points` 1；单车 `prune_distance` 0.8
 - `layered_debug_nav2.rviz`：障碍点云点尺寸 `5 mm`→`2 mm`

@@ -1,4 +1,5 @@
 import math
+from collections import deque
 from pathlib import Path
 import struct
 import sys
@@ -9,7 +10,7 @@ from sensor_msgs.msg import PointCloud2, PointField
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from chassis_geometry import transform
-from robot_self_filter import filter_cloud
+from robot_self_filter import accumulate_far_obstacle_points, filter_cloud
 
 
 def cloud(points, bigendian=False, width=None, padding=0):
@@ -426,6 +427,74 @@ def test_obstacle_cloud_max_range_strips_distant_clutter_only_in_viz_cloud():
     )
     assert out.width == 2
     assert diag['obstacle_cloud'].width == 1
+
+
+def test_sparse_8m_wall_survives_when_outlier_capped_near():
+    pts = [(8.0, 0.10 * i, 0.30, 20) for i in range(-5, 6)]
+    msg = cloud(pts)
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.34,
+        enable_outlier_filter=True,
+        outlier_cell_size=0.045,
+        outlier_min_neighbors=3,
+        outlier_max_range=4.0,
+        obstacle_cloud_max_z=0.85,
+        obstacle_cloud_max_range=10.0,
+        return_diagnostics=True,
+        pack_clouds={'obstacle_cloud'},
+    )
+    assert out.width == len(pts)
+    assert diag['obstacle_cloud'].width == len(pts)
+
+
+def test_obstacle_cloud_keeps_points_inside_10m_radius():
+    msg = cloud([
+        (9.50, 0.00, 0.30, 20),   # inside 10m ROI -> kept in viz cloud
+        (12.00, 0.00, 0.30, 20),  # beyond 10m -> stripped from obstacle_cloud only
+    ])
+    out, diag = filter_cloud(
+        msg, np.eye(4), 0.34,
+        obstacle_cloud_max_z=0.85,
+        obstacle_cloud_max_range=10.0,
+        return_diagnostics=True,
+        pack_clouds={'obstacle_cloud'},
+    )
+    assert out.width == 2
+    assert diag['obstacle_cloud'].width == 1
+
+
+def test_far_obstacle_frames_stack_while_near_stays_current():
+    history = deque(maxlen=10)
+    pose = np.eye(4)
+    near = np.array([[0.40, 0.00, 0.20]])
+    far_a = np.array([[8.00, 0.00, 0.30]])
+    far_b = np.array([[8.00, 0.10, 0.30]])
+    out1, pose1 = accumulate_far_obstacle_points(
+        np.vstack((near, far_a)), pose, history, near_range=1.2)
+    assert len(out1) == 2
+    out2, _ = accumulate_far_obstacle_points(
+        np.vstack((np.array([[0.50, 0.00, 0.20]]), far_b)), pose1, history, near_range=1.2,
+        last_pose=pose1)
+    xs = set(np.round(out2[:, 0], 2))
+    ys = set(np.round(out2[:, 1], 2))
+    assert 0.50 in xs
+    assert 0.40 not in xs
+    assert 8.00 in xs
+    assert 0.00 in ys and 0.10 in ys
+
+
+def test_far_obstacle_history_clears_on_pose_jump():
+    history = deque(maxlen=10)
+    pose0 = np.eye(4)
+    pose1 = np.eye(4)
+    pose1[0, 3] = 0.40
+    accumulate_far_obstacle_points(
+        np.array([[8.00, 0.00, 0.30]]), pose0, history, near_range=1.2)
+    out, _ = accumulate_far_obstacle_points(
+        np.array([[8.20, 0.00, 0.30]]), pose1, history, near_range=1.2,
+        last_pose=pose0, max_trans_m=0.15, max_rot_rad=0.20)
+    assert len(out) == 1
+    assert abs(out[0, 0] - 8.20) < 1e-6
 
 
 def test_voxel_centroid_sharpen_reduces_surface_noise():

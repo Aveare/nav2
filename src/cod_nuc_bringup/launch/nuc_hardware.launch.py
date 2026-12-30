@@ -47,7 +47,10 @@ def setup(context):
             'imu_extrinsics_confirmed': True}]),
         Node(package='cod_nuc_bringup', executable='robot_self_filter.py', output='screen',
              parameters=[{'radius': self_filter_radius,
-                          'footprint': ParameterValue(value('footprint', '[]'), value_type=str)}]),
+                          'footprint': ParameterValue(value('footprint', '[]'), value_type=str),
+                          'obstacle_cloud_max_range': 10.0,
+                          'outlier_max_range': 4.0,
+                          'obstacle_fusion_frames': 10}]),
         Node(package='pointcloud_to_laserscan', executable='pointcloud_to_laserscan_node',
              name='pointcloud_to_laserscan', output='screen',
              remappings=[('cloud_in', '/livox/lidar_filtered'), ('scan', '/scan')], parameters=[{

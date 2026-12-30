@@ -94,21 +94,21 @@ controller_server:
       vy_std: 0.14
       wz_std: 0.25
 
-      vx_max: 0.25 # 实车测试提速（下位机上限 0.35 m/s）
-      vy_max: 0.25
+      vx_max: 0.35 # 下位机上限 0.35 m/s
+      vy_max: 0.35
       wz_max: 0.50 # 对齐当前 C 板固件上限 SENTRY_NAVIGATION_MAX_WZ_RAD_S=0.5f
 
-      vx_min: -0.25
-      vy_min: -0.25
+      vx_min: 0.0 # 禁止倒车：规划对时仍倒着走，是全向MPPI用-vx沿路径跟
+      vy_min: -0.35
       wz_min: -0.50
 
-      ax_max: 0.50
-      ay_max: 0.50
-      az_max: 0.80
+      ax_max: 0.80
+      ay_max: 0.80
+      az_max: 1.20
 
-      ax_min: -0.50
-      ay_min: -0.50
-      az_min: -0.80
+      ax_min: -0.80
+      ay_min: -0.80
+      az_min: -1.20
 
       iteration_count: 2
       prune_distance: 0.8 # 避免多点折返/转弯路径被提前剪枝跳过中间点
@@ -302,7 +302,7 @@ global_costmap:
         mark_threshold: 0      # 与local_costmap同步，消除局部可见但全局失明盲区
         update_footprint_enabled: true
         combination_method: 0      # 0=override：实测空闲射线可覆盖陈旧静态地图残留占用，未观测区保留静态墙体
-        obstacle_range: 5.0    #meters
+        obstacle_range: 10.0    #meters
         origin_z: 0.0    #meters
         publish_voxel_map: false   # default off
         transform_tolerance: 0.3    # seconds
@@ -316,8 +316,8 @@ global_costmap:
           marking: true
           clearing: true
 
-          obstacle_range: 8.0
-          raytrace_range: 9.0
+          obstacle_range: 10.0
+          raytrace_range: 11.0
 
           min_obstacle_height: 0.03    # 3cm以上全检，保留低矮障碍边缘
           max_obstacle_height: 0.75    # 仅保留机器人碰撞高度内结构
@@ -476,11 +476,11 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: True # 饱和时保持平移/旋转比例
     feedback: "OPEN_LOOP"
-    max_velocity: [0.25, 0.25, 0.50]
-    min_velocity: [-0.25, -0.25, -0.50]
+    max_velocity: [0.35, 0.35, 0.50]
+    min_velocity: [0.0, -0.35, -0.50]
     deadband_velocity: [0.0, 0.0, 0.0] # 避免低速接近时被死区截断
     velocity_timeout: 0.2 # 上游停更后开始减速；不是底盘硬件急停
-    max_accel: [0.50, 0.50, 0.80]
-    max_decel: [-0.50, -0.50, -0.80]
+    max_accel: [0.80, 0.80, 1.20]
+    max_decel: [-0.80, -0.80, -1.20]
     odom_topic: "/Odometry"
     odom_duration: 0.1

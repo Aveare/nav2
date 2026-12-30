@@ -313,6 +313,57 @@ def voxel_centroid_sharpen(points_xyz, *, leaf_size=0.012, min_points=1,
     return means
 
 
+def accumulate_far_obstacle_points(
+        sensor_xyz, odom_from_sensor, history, *,
+        near_range=1.2, last_pose=None,
+        max_trans_m=0.15, max_rot_rad=0.20):
+    """Keep near points from the current frame; stack far points in odom.
+
+    Far Mid-360 returns are sparse in one scan. Accumulating ~1 s of odom-aligned
+    frames makes 8–10 m walls as dense as the 1.2 m passthrough band. History is
+    cleared only on a pose jump (not normal driving).
+    Returns (sensor_xyz_out, pose_for_next).
+    """
+    if sensor_xyz is None or len(sensor_xyz) == 0:
+        return sensor_xyz, last_pose
+    pose = np.asarray(odom_from_sensor, dtype=np.float64)
+    origin = pose[:3, 3]
+    o_xyz = sensor_xyz @ pose[:3, :3].T + origin
+    if last_pose is not None:
+        dt = float(np.linalg.norm(pose[:3, 3] - last_pose[:3, 3]))
+        rel_r = pose[:3, :3] @ last_pose[:3, :3].T
+        cos_a = max(-1.0, min(1.0, 0.5 * (float(np.trace(rel_r)) - 1.0)))
+        drot = math.acos(cos_a)
+        if dt > max_trans_m or drot > max_rot_rad:
+            history.clear()
+    dist = np.linalg.norm(o_xyz - origin, axis=1)
+    near = dist <= float(near_range)
+    far = ~near
+    if np.any(far):
+        history.append(np.ascontiguousarray(o_xyz[far]))
+    parts = []
+    if np.any(near):
+        parts.append(o_xyz[near])
+    if history:
+        parts.append(np.vstack(list(history)))
+    if not parts:
+        return sensor_xyz, pose
+    fused_o = np.vstack(parts)
+    sensor_from_odom = np.linalg.inv(pose)
+    fused_s = fused_o @ sensor_from_odom[:3, :3].T + sensor_from_odom[:3, 3]
+    return fused_s, pose
+
+
+def _xyz_from_cloud(msg):
+    raw = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.width, msg.point_step)
+    offs = {field.name: field.offset for field in msg.fields}
+    dtype = '>f4' if msg.is_bigendian else '<f4'
+    return np.column_stack([
+        np.ascontiguousarray(raw[:, offs[ax]:offs[ax] + 4]).view(dtype).ravel()
+        for ax in ('x', 'y', 'z')
+    ]).astype(np.float64)
+
+
 def _pack_xyz_cloud(header, xyz):
     """Pack pure (N, 3) float32 XYZ PointCloud2."""
     msg = PointCloud2()
@@ -447,7 +498,7 @@ def filter_cloud(msg, base_from_sensor, radius, footprint=None, *,
                  ground_max_tilt_deg=10.0, ground_min_inliers=80,
                  ground_clearing_max_z=-10.0, fallback_ground_plane=None,
                  enable_outlier_filter=False, outlier_cell_size=0.045,
-                 outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=10.0,
+                 outlier_min_neighbors=3, outlier_max_z=1.2, outlier_max_range=4.0,
                  near_halo_radius=0.65, near_halo_cell_size=0.06, near_halo_min_neighbors=8,
                  mid_edge_radius=3.0, mid_edge_cell_size=0.035, mid_edge_min_neighbors=0,
                  mid_edge_min_range=1.2,
@@ -781,7 +832,7 @@ def build_self_filter_markers(primitives, stamp):
     return arr
 
 
-def build_avoidance_overlay_markers(stamp, nearest_xyz, nearest_dist, cmd_vel, roi_radius=2.5):
+def build_avoidance_overlay_markers(stamp, nearest_xyz, nearest_dist, cmd_vel, roi_radius=10.0):
     """Build clean RViz2 HUD markers visualizing the real-time avoidance strategy in base_link."""
     arr = MarkerArray()
 
@@ -820,7 +871,7 @@ def build_avoidance_overlay_markers(stamp, nearest_xyz, nearest_dist, cmd_vel, r
     ring_c.points = _circle_pts(0.46, z=0.04, steps=48)
     arr.markers.append(ring_c)
 
-    # 3. Active perception ROI boundary ring (2.5m)
+    # 3. Active perception ROI boundary ring (obstacle_cloud radius)
     if roi_radius > 0.5:
         ring_roi = Marker()
         ring_roi.header.frame_id = 'base_link'
@@ -932,7 +983,7 @@ class RobotSelfFilter(Node):
         self.outlier_cell_size = float(self.declare_parameter('outlier_cell_size', 0.045).value)
         self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 3).value)
         self.outlier_max_z = float(self.declare_parameter('outlier_max_z', 1.2).value)
-        self.outlier_max_range = float(self.declare_parameter('outlier_max_range', 10.0).value)
+        self.outlier_max_range = float(self.declare_parameter('outlier_max_range', 4.0).value)
         self.near_halo_radius = float(self.declare_parameter('near_halo_radius', 0.42).value)
         self.near_halo_cell_size = float(self.declare_parameter('near_halo_cell_size', 0.04).value)
         self.near_halo_min_neighbors = int(self.declare_parameter('near_halo_min_neighbors', 5).value)
@@ -943,12 +994,13 @@ class RobotSelfFilter(Node):
         self.deskew_min_trans_m = float(self.declare_parameter('deskew_min_trans_m', 0.008).value)
         self.deskew_min_rot_rad = float(self.declare_parameter('deskew_min_rot_rad', 0.008).value)
         self.obstacle_cloud_max_z = float(self.declare_parameter('obstacle_cloud_max_z', 0.85).value)
-        self.obstacle_cloud_max_range = float(self.declare_parameter('obstacle_cloud_max_range', 2.5).value)
-        self.obstacle_fusion_frames = max(1, int(self.declare_parameter('obstacle_fusion_frames', 3).value))
+        self.obstacle_cloud_max_range = float(self.declare_parameter('obstacle_cloud_max_range', 10.0).value)
+        self.obstacle_fusion_frames = max(1, int(self.declare_parameter('obstacle_fusion_frames', 10).value))
         self.obstacle_sharpen_leaf_m = float(self.declare_parameter('obstacle_sharpen_leaf_m', 0.002).value)
         self.obstacle_sharpen_passthrough_m = float(
             self.declare_parameter('obstacle_sharpen_passthrough_m', 1.2).value)
         self.obs_odom_history = deque(maxlen=self.obstacle_fusion_frames)
+        self._obs_fuse_pose = None
         self.enable_time_slice_tf = bool(self.declare_parameter('enable_time_slice_tf', True).value)
         self.enable_motion_deskew = bool(self.declare_parameter('enable_motion_deskew', True).value)
         self.time_slice_count = max(1, int(self.declare_parameter('time_slice_count', 10).value))
@@ -1127,6 +1179,10 @@ class RobotSelfFilter(Node):
                         deskew_slices = built_deskew_slices
 
             now_m = time.monotonic()
+            self.obstacle_cloud_max_range = float(
+                self.get_parameter('obstacle_cloud_max_range').value)
+            self.outlier_max_range = float(
+                self.get_parameter('outlier_max_range').value)
             fallback_plane = (
                 self.cached_ground_plane
                 if (self.cached_ground_plane is not None and (now_m - self.cached_ground_time) <= self.ground_cache_ttl)
@@ -1201,26 +1257,20 @@ class RobotSelfFilter(Node):
                         if self.obstacle_fusion_frames > 1 and obs_msg_out.width > 0:
                             try:
                                 odom_from_sensor = self._lookup_matrix('odom', msg.header.frame_id, stamp)
-                                sensor_from_odom = np.linalg.inv(odom_from_sensor)
-                                raw_obs = np.frombuffer(obs_msg_out.data, dtype=np.uint8).reshape(
-                                    obs_msg_out.width, obs_msg_out.point_step)
-                                f_offs = {f.name: f.offset for f in obs_msg_out.fields}
-                                f_dt = '>f4' if obs_msg_out.is_bigendian else '<f4'
-                                s_xyz = np.column_stack([
-                                    np.ascontiguousarray(raw_obs[:, f_offs[ax]:f_offs[ax] + 4]).view(f_dt).ravel()
-                                    for ax in ('x', 'y', 'z')
-                                ]).astype(np.float64)
-                                o_xyz = s_xyz @ odom_from_sensor[:3, :3].T + odom_from_sensor[:3, 3]
-                                self.obs_odom_history.append(o_xyz)
-                                fused_o = np.vstack(list(self.obs_odom_history))
-                                sharpened_o = voxel_centroid_sharpen(
-                                    fused_o, leaf_size=self.obstacle_sharpen_leaf_m, min_points=1,
-                                    passthrough_range=self.obstacle_sharpen_passthrough_m,
-                                    origin=odom_from_sensor[:3, 3])
-                                sharpened_s = sharpened_o @ sensor_from_odom[:3, :3].T + sensor_from_odom[:3, 3]
-                                obs_msg_out = _pack_xyz_cloud(msg.header, sharpened_s)
+                                fused_s, self._obs_fuse_pose = accumulate_far_obstacle_points(
+                                    _xyz_from_cloud(obs_msg_out),
+                                    odom_from_sensor,
+                                    self.obs_odom_history,
+                                    near_range=self.obstacle_sharpen_passthrough_m,
+                                    last_pose=self._obs_fuse_pose,
+                                )
+                                obs_msg_out = _pack_xyz_cloud(msg.header, fused_s)
                             except TransformException:
-                                pass
+                                self.obs_odom_history.clear()
+                                self._obs_fuse_pose = None
+                        # Viz-only: stamp 0 so RViz uses the latest map TF instead of a stale lidar stamp.
+                        obs_msg_out.header.stamp.sec = 0
+                        obs_msg_out.header.stamp.nanosec = 0
                         if self.obstacle_pub.get_subscription_count() > 0:
                             self.obstacle_pub.publish(obs_msg_out)
                         if self.debug_obs_pub.get_subscription_count() > 0:
