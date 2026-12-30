@@ -15,9 +15,9 @@ import time
 
 import rclpy
 from action_msgs.msg import GoalStatus, GoalStatusArray
-from geometry_msgs.msg import PoseStamped, Twist
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav2_msgs.action import NavigateToPose
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -61,6 +61,11 @@ class SentryAsyncWorkflow(Node):
         self.navigating = False
         self.goal_seq = 0
         self.goal_source = 'init'
+        self.goal_yaw_map_rad = 0.0
+        self.goal_yaw_valid = False
+        self.robot_yaw_odom_rad = 0.0
+        self.robot_yaw_map_rad = 0.0
+        self.robot_yaw_map_valid = False
         self._action_states = {
             'navigate_to_pose': {'active': False, 'last_done_id': None},
             'navigate_through_poses': {'active': False, 'last_done_id': None},
@@ -111,6 +116,15 @@ class SentryAsyncWorkflow(Node):
         )
         self.create_subscription(
             PoseStamped, '/sentry/nav_goal', self._on_external_goal, 5, callback_group=self.nav_cb_group
+        )
+        self.create_subscription(
+            PoseStamped, '/goal_pose', self._on_goal_pose, 10, callback_group=self.nav_cb_group
+        )
+        self.create_subscription(
+            Path, '/plan', self._on_plan, 10, callback_group=self.nav_cb_group
+        )
+        self.create_subscription(
+            PoseWithCovarianceStamped, '/amcl_pose', self._on_amcl_pose, 10, callback_group=self.nav_cb_group
         )
         self.create_subscription(
             GoalStatusArray, '/navigate_to_pose/_action/status',
@@ -164,10 +178,38 @@ class SentryAsyncWorkflow(Node):
                     continue
         return points
 
+    @staticmethod
+    def _quat_to_yaw(q) -> float:
+        siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)
+        cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
+        return math.atan2(siny_cosp, cosy_cosp)
+
     def _on_odom(self, msg: Odometry):
+        yaw = self._quat_to_yaw(msg.pose.pose.orientation)
         with self._lock:
             self.odom_count += 1
             self.odom_at = self._now()
+            self.robot_yaw_odom_rad = yaw
+
+    def _on_amcl_pose(self, msg: PoseWithCovarianceStamped):
+        yaw = self._quat_to_yaw(msg.pose.pose.orientation)
+        with self._lock:
+            self.robot_yaw_map_rad = yaw
+            self.robot_yaw_map_valid = True
+
+    def _on_goal_pose(self, msg: PoseStamped):
+        yaw = self._quat_to_yaw(msg.pose.orientation)
+        with self._lock:
+            self.goal_yaw_map_rad = yaw
+            self.goal_yaw_valid = True
+
+    def _on_plan(self, msg: Path):
+        if not msg.poses:
+            return
+        yaw = self._quat_to_yaw(msg.poses[-1].pose.orientation)
+        with self._lock:
+            self.goal_yaw_map_rad = yaw
+            self.goal_yaw_valid = True
 
     def _on_cmd_vel(self, msg: Twist):
         with self._lock:
@@ -362,7 +404,15 @@ class SentryAsyncWorkflow(Node):
                 self.goal_reached = False
                 self.goal_source = 'workflow_client:aborted'
 
-    def _write_goal_state_file(self, reached: bool, navigating: bool, seq: int, source: str):
+    def _write_goal_state_file(
+        self,
+        reached: bool,
+        navigating: bool,
+        seq: int,
+        source: str,
+        goal_yaw_valid: bool,
+        goal_yaw_rel_rad: float,
+    ):
         if not self.goal_state_file:
             return
         payload = {
@@ -370,6 +420,8 @@ class SentryAsyncWorkflow(Node):
             'navigating': bool(navigating),
             'seq': int(seq),
             'source': str(source),
+            'goal_yaw_valid': bool(goal_yaw_valid),
+            'goal_yaw_rel_rad': round(float(goal_yaw_rel_rad), 4),
             'wall_s': round(time.time(), 3),
         }
         tmp_path = f'{self.goal_state_file}.tmp.{os.getpid()}'
@@ -436,8 +488,22 @@ class SentryAsyncWorkflow(Node):
         msg = String()
         msg.data = json.dumps(payload, ensure_ascii=False)
         self.status_pub.publish(msg)
+        with self._lock:
+            robot_yaw = self.robot_yaw_map_rad if self.robot_yaw_map_valid else self.robot_yaw_odom_rad
+            goal_yaw_valid = self.goal_yaw_valid
+            diff = self.goal_yaw_map_rad - robot_yaw
+            while diff > math.pi:
+                diff -= 2.0 * math.pi
+            while diff < -math.pi:
+                diff += 2.0 * math.pi
+            goal_yaw_rel_rad = diff if goal_yaw_valid else 0.0
         self._write_goal_state_file(
-            payload['goal_reached'], payload['navigating'], payload['goal_seq'], payload['goal_source']
+            payload['goal_reached'],
+            payload['navigating'],
+            payload['goal_seq'],
+            payload['goal_source'],
+            goal_yaw_valid,
+            goal_yaw_rel_rad,
         )
 
 

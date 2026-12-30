@@ -38,33 +38,33 @@ DEFAULT_SELF_FILTER_PRIMITIVES = [
         'name': 'chassis_lower_box',
         'frame': 'base_link',
         'type': 'box',
-        'min': [-0.340, -0.340, -0.10],
-        'max': [0.340, 0.340, 0.28],
+        'min': [-0.46, -0.46, -0.12],
+        'max': [0.46, 0.46, 0.34],
     },
     {
         'name': 'turret_column_cyl',
         'frame': 'big_yaw_link',
         'type': 'cylinder',
         'center': [0.0, 0.0],
-        'radius': 0.28,
-        'min_z': 0.22,
-        'max_z': 0.75,
+        'radius': 0.46,
+        'min_z': 0.20,
+        'max_z': 0.85,
     },
     {
         'name': 'gimbal_barrel_box',
         'frame': 'big_yaw_link',
         'type': 'box',
-        'min': [-0.38, -0.16, 0.24],
-        'max': [0.42, 0.16, 0.62],
+        'min': [-0.48, -0.35, 0.20],
+        'max': [0.55, 0.35, 0.72],
     },
     {
         'name': 'lidar_mount_cyl',
         'frame': 'livox_frame',
         'type': 'cylinder',
         'center': [0.0, 0.0],
-        'radius': 0.24,
-        'min_z': -0.16,
-        'max_z': 0.26,
+        'radius': 0.35,
+        'min_z': -0.25,
+        'max_z': 0.35,
     },
 ]
 
@@ -984,7 +984,7 @@ class RobotSelfFilter(Node):
         self.outlier_min_neighbors = int(self.declare_parameter('outlier_min_neighbors', 3).value)
         self.outlier_max_z = float(self.declare_parameter('outlier_max_z', 1.2).value)
         self.outlier_max_range = float(self.declare_parameter('outlier_max_range', 4.0).value)
-        self.near_halo_radius = float(self.declare_parameter('near_halo_radius', 0.42).value)
+        self.near_halo_radius = float(self.declare_parameter('near_halo_radius', 0.58).value)
         self.near_halo_cell_size = float(self.declare_parameter('near_halo_cell_size', 0.04).value)
         self.near_halo_min_neighbors = int(self.declare_parameter('near_halo_min_neighbors', 5).value)
         self.mid_edge_radius = float(self.declare_parameter('mid_edge_radius', 3.0).value)

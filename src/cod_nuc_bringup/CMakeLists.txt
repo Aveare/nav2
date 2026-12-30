@@ -5,7 +5,8 @@ install(DIRECTORY launch config maps DESTINATION share/${PROJECT_NAME})
 install(FILES HARDWARE_FRAMES.md SELF_FILTER.md DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/big_yaw_tf.py scripts/chassis_odometry.py scripts/sentry_usb_bridge.py
   scripts/check_lidar_obstacles.py scripts/sentry_async_workflow.py scripts/sentry_health_check.py
-  scripts/spawn_initial_pose.py scripts/robot_self_filter.py
+  scripts/spawn_initial_pose.py
+  scripts/auto_localize.py scripts/robot_self_filter.py
   tools/center_point/record_center_point.py tools/center_point/show_center_point.py
   DESTINATION lib/${PROJECT_NAME})
 install(FILES scripts/chassis_geometry.py scripts/nav_wire.py scripts/rmcv_wire.py

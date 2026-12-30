@@ -61,7 +61,7 @@ class Parser:
 
 
 def valid_command(values):
-    return all(math.isfinite(v) and abs(v) <= limit for v, limit in zip(values, (.35001, .35001, .50001)))
+    return all(math.isfinite(v) and abs(v) <= limit for v, limit in zip(values, (1.00001, 1.00001, .50001)))
 
 
 class ClockSync:

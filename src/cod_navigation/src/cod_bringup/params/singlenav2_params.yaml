@@ -96,23 +96,23 @@ controller_server:
 
       vx_std: 0.20
       vy_std: 0.20
-      wz_std: 0.25
+      wz_std: 0.05
 
-      vx_max: 0.28 # 每轴限速；对角线合速度最多约 0.50 m/s
-      vy_max: 0.28
-      wz_max: 0.48
+      vx_max: 0.35 # 全向四向平移上限
+      vy_max: 0.35
+      wz_max: 0.01 # 全向底盘纯四向平移（保留极小非零值防止MPPI除零出NaN）
 
-      vx_min: 0.0 # 禁止倒车：规划对时仍倒着走，是全向MPPI用-vx沿路径跟
-      vy_min: -0.28
-      wz_min: -0.48
+      vx_min: -0.35 # 放开四向全向平移，不掉头
+      vy_min: -0.35
+      wz_min: -0.01
 
-      ax_max: 0.8 # 首测保守加速，待抓地力实测后调整
+      ax_max: 0.8
       ay_max: 0.8
-      az_max: 0.8
+      az_max: 0.5
 
-      ax_min: -1.5 # 不假定实机具备 3.5 m/s^2 制动能力
+      ax_min: -1.5
       ay_min: -1.5
-      az_min: -0.8
+      az_min: -0.5
 
       iteration_count: 1
       prune_distance: 0.8 #与多点规划一致，避免S弯中间点被提前剪掉
@@ -475,11 +475,11 @@ velocity_smoother:
     smoothing_frequency: 30.0
     scale_velocities: True # 饱和时保持平移/旋转比例
     feedback: "OPEN_LOOP"
-    max_velocity: [0.28, 0.28, 0.45]
-    min_velocity: [-0.28, -0.28, -0.45]
+    max_velocity: [0.35, 0.35, 0.01]
+    min_velocity: [-0.35, -0.35, -0.01]
     deadband_velocity: [0.0, 0.0, 0.0] # 避免低速接近时被死区截断
     velocity_timeout: 0.2 # 上游停更后开始减速；不是底盘硬件急停
-    max_accel: [0.8, 0.8, 0.8]
-    max_decel: [-1.5, -1.5, -1.2]
+    max_accel: [0.8, 0.8, 0.5]
+    max_decel: [-1.5, -1.5, -0.5]
     odom_topic: "/Odometry"
     odom_duration: 0.1

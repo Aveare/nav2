@@ -76,6 +76,17 @@ def setup(context):
                  name='lifecycle_manager_hardware_localization', output='screen', parameters=[{
                      'autostart': True, 'use_sim_time': False, 'node_names': ['map_server', 'amcl']}]),
         ])
+        if enabled('auto_localize', 'true'):
+            nodes.append(Node(
+                package='cod_nuc_bringup',
+                executable='auto_localize.py',
+                name='auto_localize',
+                output='screen',
+                parameters=[{
+                    'pose_file': '/home/rm/maps/.last_amcl_pose.json',
+                    'startup_delay_sec': 2.5,
+                }],
+            ))
         if enabled('auto_initial_pose', 'true') and value('spawn_side', 'auto').lower() != 'none':
             map_base, _ = os.path.splitext(value('map'))
             red_spawn = value('red_spawn_file') or f'{map_base}_red_spawn.csv'
@@ -113,7 +124,7 @@ def setup(context):
         nodes.append(Node(package='cod_nuc_bringup', executable='sentry_usb_bridge.py', output='screen',
                           parameters=[{'port': value('serial_port'), 'enable_drive': enabled('enable_drive'),
                                        'enable_autoaim': enabled('enable_autoaim'),
-                                       'cmd_yaw_offset_deg': float(value('cmd_yaw_offset_deg', '45.0')),
+                                       'cmd_yaw_offset_deg': float(value('cmd_yaw_offset_deg', '0.0')),
                                        'sp_pty_path': value('sp_pty_path', '/tmp/sp25_gimbal_pty')}]))
     if enabled('start_async_workflow', 'false'):
         nodes.append(Node(package='cod_nuc_bringup', executable='sentry_async_workflow.py', output='screen',
@@ -132,7 +143,7 @@ def generate_launch_description():
         DeclareLaunchArgument('serial_port', default_value='auto'),
         DeclareLaunchArgument('enable_drive', default_value='false'),
         DeclareLaunchArgument('enable_autoaim', default_value='false'),
-        DeclareLaunchArgument('cmd_yaw_offset_deg', default_value='45.0'),
+        DeclareLaunchArgument('cmd_yaw_offset_deg', default_value='0.0'),
         DeclareLaunchArgument('sp_pty_path', default_value='/tmp/sp25_gimbal_pty'),
         DeclareLaunchArgument('start_async_workflow', default_value='false'),
         DeclareLaunchArgument('auto_patrol', default_value='false'),
@@ -140,6 +151,7 @@ def generate_launch_description():
         DeclareLaunchArgument('imu_extrinsics_confirmed', default_value='false'),
         DeclareLaunchArgument('footprint', default_value='[]'),
         DeclareLaunchArgument('self_filter_radius', default_value='0.6'),
+        DeclareLaunchArgument('auto_localize', default_value='true'),
         DeclareLaunchArgument('auto_initial_pose', default_value='true'),
         DeclareLaunchArgument('spawn_side', default_value='auto'),
         DeclareLaunchArgument('red_spawn_file', default_value=''),
